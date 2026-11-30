@@ -2472,14 +2472,26 @@ async def test_the_diff_follows_what_the_agent_commits(tmp_path):
 
         assert repo.diff.border_title == "Diff #7" and "+new" in lines()
 
-        # The agent commits a fix: once its turn's done, the diff has it, and says so.
+        # The agent commits a fix: once its turn's done, the diff has it, and says so. The
+        # line it changed is marked, and u shows only what it changed.
         repos = app.purr._repos
         repos.locals = {ref: Local("f00d", 1)}
-        repos.local_diffs = {ref: f"{header}+newer\n"}
+        other = "diff --git a/other.py b/other.py\n--- a/other.py\n+++ b/other.py\n@@ -1 +1 @@\n"
+        repos.local_diffs = {ref: f"{header}+newer\n{other}-a\n+b\n"}
+        repos.moves = {ref: "diff --git a/bus.py b/bus.py\n@@ -1 +1 @@\n-new\n+newer\n"}
         await app.bus.request(SendMessage(pr=ref, text="Fix it"))
         await until(pilot, lambda: "+newer" in lines())
         assert repo.diff.border_title == "Diff #7 · with 1 commit not pushed yet"
         assert repo.diff_shown and focused(app) == "diff"
+        assert [line.text for file in view.files for line in file.lines if line.unpushed] == [
+            "+newer"
+        ]
+        await pilot.press("u")
+        await until(pilot, lambda: "only what's not pushed" in str(repo.diff.border_title))
+        assert [file.path for file in view.files] == ["", "bus.py"] and "+b" not in lines()
+        await pilot.press("u")
+        await until(pilot, lambda: "+b" in lines())
+        assert repo.diff.border_title == "Diff #7 · with 1 commit not pushed yet"
         # GitHub takes comments only on lines it has: not those, till they're pushed.
         view.to_file("bus.py")
         await pilot.press("c")
@@ -3096,6 +3108,16 @@ async def test_a_shows_the_push_under_way_at_once(tmp_path):
         await until(pilot, lambda: not working(app) and mark() not in FRAMES)
         assert len(repos.pushed) == 1
         assert not any(n.severity == "error" for n in app._notifications)
+
+        # Another push, dropped: x drops the agent's commits.
+        await store.add_pending_action(
+            ref, kind=ActionKind.PUSH, description="Push f01 to eric7h:fix", payload=payload
+        )
+        await app.main.repo.session.refresh_status()
+        await until(pilot, lambda: "[x] drop" in decision(app))
+        await pilot.press("x")
+        await until(pilot, lambda: any("Dropped" in n.message for n in app._notifications))
+        assert repos.dropped == [(ref, "abc")]
 
 
 async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):

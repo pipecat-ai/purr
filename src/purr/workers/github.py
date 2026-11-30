@@ -665,12 +665,20 @@ class GitHubWorker(BaseWorker):
 
     @handles(DismissAction)
     async def dismiss_action(self, request: DismissAction) -> Done:
+        """You dismissed what the agent proposed. A push: its commits are dropped too, the
+        PR's worktree back on the head they were made on (kept, see GitRepos.drop)."""
         action = await self._store.transition_action(
             request.action_id, expected=ActionStatus.PENDING, new=ActionStatus.DISMISSED
         )
         if action is None:
             raise NotFound("That action was already decided, or doesn't exist")
-        await self._resolved(action.pr, request.action_id, approved=False)
+        try:
+            if action.kind == ActionKind.PUSH and self._repos:
+                await self._repos.drop(action.pr, action.payload["onto"])
+        except GitError as e:
+            raise Failed(f"Couldn't drop the agent's commits: {e}") from e
+        finally:
+            await self._resolved(action.pr, request.action_id, approved=False)
         return Done()
 
     # -- Merging ----------------------------------------------------------------

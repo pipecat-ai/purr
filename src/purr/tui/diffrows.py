@@ -21,14 +21,18 @@ SHORT_DIFF = 60  # a diff this short starts with its files opened
 
 
 def file_line(file: File, opened: bool) -> Text:
-    """``▸ src/bus.py  +22 −4``: a file in the diff, opened or not."""
-    return Text.assemble(
+    """``▸ src/bus.py  +22 −4``: a file in the diff, opened or not (and ``▌ 3 lines not
+    pushed``, if the agent changed it)."""
+    text = Text.assemble(
         ("▾ " if opened else "▸ ", "dim"),
         (file.path, "bold"),
         (f"  +{file.additions}", "green"),
         (f" −{file.deletions}", "red"),
         (f"  {file.note}" if file.note else "", "dim italic"),
     )
+    if n := file.unpushed:
+        text.append(f"  ▌ {n} line{'s' * (n != 1)} not pushed", palette().unpushed_bar)
+    return text
 
 
 # How a diff's lines start, colored as git does: a hunk's header, its +, - and git's notes.
@@ -263,11 +267,13 @@ def _numbered_lines(file: File, colors: Palette) -> tuple[Text, ...]:
 
 
 def _numbered(line: Line, words: Text | None = None) -> Text:
-    """A diff line with its numbers (in the base, and in the PR's version): its +, - or
-    space, then its code, in ``words``' colors if it has them (its language's). A hunk's
-    header and git's notes, as git colors them. (The green or red behind a line is the
-    view's: see DiffView.render_line.)"""
-    gutter = Text(f"{line.old or '':>5}{line.new or '':>5}  ", style="dim")
+    """A diff line with its numbers (in the base, and in the PR's version), a bar after
+    them if the agent changed it (not pushed yet): its +, - or space, then its code, in
+    ``words``' colors if it has them (its language's). A hunk's header and git's notes,
+    as git colors them. (The green, red or blue behind a line is the view's: see
+    DiffView.render_line.)"""
+    gutter = Text(f"{line.old or '':>5}{line.new or '':>5}", style="dim")
+    gutter.append("▌ " if line.unpushed else "  ", palette().unpushed_bar)
     style = LINE_STYLES.get(line.kind, "")
     if line.kind not in ("+", "-", " "):
         return gutter.append(line.text.expandtabs(4), style)
@@ -338,8 +344,12 @@ def _indent(said: Said) -> str:
 
 
 def first_opened(files: Sequence[File], diff: str, comments: Sequence[Said]) -> set[int]:
-    """The files opened at first: all of a short diff's (not the conversation), and those
-    with comments."""
+    """The files opened at first: all of a short diff's (not the conversation), those with
+    comments, and those the agent changed (not pushed yet)."""
     short = len(diff.splitlines()) <= SHORT_DIFF
     commented = {c.path for c in comments}
-    return {i for i, file in enumerate(files) if (short and file.path) or file.path in commented}
+    return {
+        i
+        for i, file in enumerate(files)
+        if (short and file.path) or file.path in commented or file.unpushed
+    }

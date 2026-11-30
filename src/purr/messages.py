@@ -349,13 +349,17 @@ class PRDiff:
         commits: How many commits that is on top of the PR (0 with ``unpushed``: the agent
             rewrote it, a rebase say).
         moved: How those commits changed the PR's files (a diff with no context), to move
-            what's said on lines of the PR as on GitHub to where they are now.
+            what's said on lines of the PR as on GitHub to where they are now, and to mark
+            the lines they added.
+        pr_changes: How the PR on GitHub changes its base (a diff with no context), from
+            where ``diff`` starts: to mark the base's lines the commits removed, not the PR.
     """
 
     diff: str
     unpushed: str = ""
     commits: int = 0
     moved: str = ""
+    pr_changes: str = ""
 
 
 @dataclass(kw_only=True)

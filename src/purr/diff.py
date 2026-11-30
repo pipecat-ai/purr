@@ -7,12 +7,14 @@ the ``LEFT`` (its number in the base). Only lines in the diff's hunks take one.
 What the diff leaves out of a file, around its hunks, are its gaps (:func:`gaps`):
 lines the PR doesn't change, which can be shown from the file as it is in the PR.
 
-Commits on top of the PR move its lines: :func:`mover` says where one is now.
+Commits on top of the PR move its lines: :func:`mover` says where one is now. The
+lines they change are marked (:func:`mark_unpushed`): the PR's diff as it'll be once
+they're pushed, with the agent's lines told apart from the PR's.
 """
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from functools import lru_cache
 from itertools import pairwise
@@ -23,6 +25,7 @@ GENERATED = ("*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.j
 _MARKS = {"+", "-", "\\"}  # how a hunk line starts, besides a space
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _SPAN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")  # with their lengths
+_ADDED = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")  # where lines are now
 
 # What git says about a file before its hunks, as a short note.
 _NOTES = {
@@ -43,6 +46,7 @@ class Line:
     old: int | None = None
     new: int | None = None
     outside: bool = False  # from a gap, shown around the hunks: not one to comment on
+    unpushed: bool = False  # the agent's: one it added or removed, not pushed yet
 
     def target(self) -> tuple[int, str] | None:
         """Where a comment on it goes: (line, side); None if it can't take one."""
@@ -66,6 +70,11 @@ class File:
     @property
     def deletions(self) -> int:
         return sum(line.kind == "-" for line in self.lines)
+
+    @property
+    def unpushed(self) -> int:
+        """How many of its lines the agent changed, not pushed yet."""
+        return sum(line.unpushed for line in self.lines)
 
     @property
     def generated(self) -> bool:
@@ -197,3 +206,52 @@ def mover(changes: str) -> Callable[[str, int], int]:
         return line + shift
 
     return moved
+
+
+def mark_unpushed(files: tuple[File, ...], moved: str, pr_changes: str) -> tuple[File, ...]:
+    """The PR's files as they'll be once the agent's commits are pushed, with the lines
+    those commits changed marked: those they add (``moved``: how they change the PR's
+    files, a diff with no context), and those of the base they remove that the PR kept
+    (``pr_changes``: how the PR changes its base, the same way; none marked if it's
+    empty, as git couldn't tell)."""
+    added = _added(moved)
+    kept = mover(pr_changes) if pr_changes else None
+
+    def agents(path: str, line: Line) -> bool:
+        if line.kind == "+":
+            return line.new in added.get(path, ())
+        return line.kind == "-" and kept is not None and kept(path, line.old or 0) != 0
+
+    def mark(file: File) -> File:
+        path = file.path
+        marked = (replace(ln, unpushed=True) if agents(path, ln) else ln for ln in file.lines)
+        return replace(file, lines=tuple(marked))
+
+    return tuple(mark(file) for file in files)
+
+
+def _added(changes: str) -> dict[str, set[int]]:
+    """The lines ``changes`` (a ``git diff -U0``) adds to each file, by their numbers in
+    it after them."""
+    added: dict[str, set[int]] = {}
+    path = ""
+    for text in changes.splitlines():
+        if text.startswith("diff --git "):
+            path = _new_path(text)
+        elif span := _ADDED.match(text):  # git leaves out a length of 1
+            first, length = int(span[1]), int(span[2] or 1)
+            added.setdefault(path, set()).update(range(first, first + length))
+    return added
+
+
+def only_unpushed(files: tuple[File, ...]) -> tuple[File, ...]:
+    """Only what isn't pushed yet: the files the agent changed, each with only the hunks
+    it changed (what's around them is the PR's, as it'll be)."""
+    return tuple(_unpushed_hunks(file) for file in files if file.unpushed)
+
+
+def _unpushed_hunks(file: File) -> File:
+    starts = [i for i, line in enumerate(file.lines) if line.kind == "@@"]
+    hunks = [file.lines[a:b] for a, b in pairwise([*starts, len(file.lines)])]
+    kept = (line for hunk in hunks if any(line.unpushed for line in hunk) for line in hunk)
+    return replace(file, lines=tuple(kept))

@@ -51,9 +51,14 @@ To look around without starting reviews, run `purr --no-auto-review`.
    the agent works. Once you've merged a PR, or requested changes on it, the cursor goes
    on to the next PR to merge, or else the next that needs you.
 
-You can also ask the agent to change the PR. It commits the change and proposes a push, and
-`a` pushes it. Until then, the diff (`d`) shows the PR with the change. If you ask it to
-rebase the PR, `a` force-pushes it, but only if nobody pushed to the PR since.
+You can also ask the agent to change the PR. It commits the change on your machine and
+proposes a push. Nothing goes to GitHub until you say so:
+
+- The diff (`d`) shows the PR with the change. The agent's lines are in blue, and `u`
+  shows only those.
+- `a` pushes the change. `x` drops it.
+- If you ask it to rebase the PR, `a` force-pushes it, but only if nobody pushed to the PR
+  since.
 
 ### The PR list
 
@@ -74,7 +79,7 @@ rebase the PR, `a` force-pushes it, but only if nobody pushed to the PR since.
 | The box shows | `a` | `x` |
 |---|---|---|
 | A review the agent proposes | Post it, as you | Dismiss it |
-| A push the agent proposes | Push it | Dismiss it |
+| A push the agent proposes | Push it | Drop the agent's commits |
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |
@@ -114,6 +119,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `n` / `p` | Next / previous change |
 | `tab` | Open or close a file or a comment. On a `@@` line, show the lines around it. |
 | `e` | Open or close all files |
+| `u` | Only what the agent changed and you haven't pushed, or all of the diff again |
 | `shift+↑` / `shift+↓` | Select lines |
 | `enter` | Ask the agent about the selected lines. On your comment, edit it. |
 | `c` | Comment on the selected lines |

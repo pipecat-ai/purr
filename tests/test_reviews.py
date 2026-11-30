@@ -286,6 +286,22 @@ async def test_what_the_agent_didnt_read_in_its_run_comes_after(make):
     assert s.agent.runs[1]["prompt"].endswith("and the tests?")
 
 
+async def test_the_agent_is_told_its_commits_were_dropped(make):
+    """x on its push dropped its commits: the next thing you write tells it, once."""
+    s = await make()
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: REF not in s.runner.get_worker(REVIEW_WORKER).running)
+    await s.repos.drop(REF, "abc")
+    await s.client.request(SendMessage(pr=REF, text="Try it another way"))
+    await eventually(lambda: len(s.agent.runs) == 2)
+    assert "Purr dropped your commits (up to ddddddd)" in s.agent.runs[1]["prompt"]
+    await eventually(lambda: REF not in s.runner.get_worker(REVIEW_WORKER).running)
+    await s.client.request(SendMessage(pr=REF, text="And?"))
+    await eventually(lambda: len(s.agent.runs) == 3)
+    assert "dropped" not in s.agent.runs[2]["prompt"]
+
+
 async def test_follow_up_continues_the_session(make):
     s = await make()
     await s.store.upsert_pr(make_pr())

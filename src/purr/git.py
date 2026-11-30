@@ -72,10 +72,16 @@ BASE_REFS = "refs/purr/heads"  # refs/purr/heads/<branch>: the branches PRs merg
 _BASE_REFSPEC = f"+HEAD:{BASE_REF}"
 # In each worktree, its own: the PR's head Purr last put it on (or found it built on).
 _PUT_ON = "refs/worktree/purr/head"
+# Commits you dropped (x on a push): refs/purr/dropped/<number>/<sha>, kept in the clone;
+# and in the worktree, the last of them, until the agent's told (see take_dropped).
+DROPPED_REFS = "refs/purr/dropped"
+_DROPPED = "refs/worktree/purr/dropped"
 # Fail fast on a missing object instead of fetching it on its own (blobless clones).
 _NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 # A diff as GitHub (and gh pr diff) shows it.
 _DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
+# Which lines changed, and where the others went: a diff with no context.
+_CHANGES = ("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames")
 # What git leaves in a worktree's git dir while something's halfway, and what aborts it
 # (git am keeps its state where a rebase does, with an "applying" file: it comes first).
 _UNFINISHED = (
@@ -419,6 +425,42 @@ class GitRepos:
                 logger.warning(f"Couldn't fetch {repo}'s {base or 'default branch'}: {e}")
         return ref
 
+    async def drop(self, ref: PRRef, onto: str) -> str | None:
+        """Put the PR's worktree back on ``onto`` (the PR's head), dropping what the agent
+        committed there (on top of it, or a rebase); what git left halfway is undone, and
+        uncommitted changes are stashed. What's dropped is kept, under
+        ``refs/purr/dropped/<number>/<sha>``, and noted for the agent (take_dropped).
+        Returns the commit dropped; None if there was nothing to drop."""
+        path = self.worktree_path(ref)
+        if not (path / ".git").exists():
+            return None
+        async with self._lock(ref.repo):
+            if abort := await self._unfinished(path):
+                await self._git(path, *abort)
+            head = (await self._git(path, "rev-parse", "HEAD")).strip()
+            if head == onto:
+                return None
+            if await self.has_changes(path):
+                await self._stash(path, f"purr: changes in {ref} at {head[:7]}, dropped")
+            await self._git(path, "update-ref", f"{DROPPED_REFS}/{ref.number}/{head}", head)
+            await self._git(path, "update-ref", _DROPPED, head)
+            await self._git(path, "checkout", "--quiet", "--detach", "--force", onto)
+            await self._git(path, "update-ref", _PUT_ON, onto)
+        return head
+
+    async def take_dropped(self, ref: PRRef) -> str | None:
+        """The commit last dropped from the PR's worktree (see drop), if the agent hasn't
+        been told yet; now it has."""
+        path = self.worktree_path(ref)
+        if not (path / ".git").exists():
+            return None
+        try:
+            dropped = (await self._git(path, "rev-parse", "--verify", "--quiet", _DROPPED)).strip()
+            await self._git(path, "update-ref", "-d", _DROPPED)
+        except GitError:
+            return None
+        return dropped
+
     async def push(self, ref: PRRef, commit: str, *, repo: str, branch: str, onto: str) -> None:
         """Push ``commit`` to ``branch`` in ``repo`` (the PR's head), only while that branch
         is still at ``onto`` (a lease: nobody pushed since). On top of it, or in its place
@@ -636,8 +678,19 @@ class GitRepos:
         """How the agent's commits changed the PR's files (a diff with no context): where
         lines of the PR's head are now. Empty if git can't tell."""
         try:
-            changes = ("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames")
-            return await self._git(self.clone_path(pr.repo), *changes, pr.head_sha, local.head)
+            return await self._git(self.clone_path(pr.repo), *_CHANGES, pr.head_sha, local.head)
+        except GitError:
+            return ""
+
+    async def pr_changes(self, pr: PR, local: Local) -> str:
+        """How the PR on GitHub changes its base (a diff with no context), from where its
+        diff with what's ``local`` starts (see local_diff, which fetches the base first if
+        it needs to): which of the base's lines the PR keeps, so those the agent removed
+        are told from those the PR did. Empty if git can't tell."""
+        clone = self.clone_path(pr.repo)
+        try:
+            start = await self._git(clone, "merge-base", _base_ref(pr.base), local.head)
+            return await self._git(clone, *_CHANGES, start.strip(), pr.head_sha)
         except GitError:
             return ""
 

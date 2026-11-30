@@ -193,6 +193,30 @@ def test_code_in_its_languages_colors_and_changed_lines_on_green_or_red():
     assert _changed(lines[" "]) == Style() == _changed(view[0])
 
 
+def test_the_agents_lines_on_blue_with_a_bar_and_their_files_opened():
+    """Not pushed yet: blue behind the lines the agent changed, a bar beside them, and how
+    many on their file's line, opened at first."""
+    from rich.style import Style
+
+    from purr.diff import mark_unpushed
+    from purr.tui.diffview import _changed
+    from purr.tui.theme import palette
+
+    agents = "diff --git a/docs/new.md b/docs/new.md\n@@ -0,0 +1 @@\n+Hello\n"
+    files = mark_unpushed(parse(DIFF), agents, "")
+    assert first_opened(files, DIFF * 10, []) == {2}  # a long diff: only the agent's file
+    view = rows(files, {0, 2}, [])
+    assert plain(view)[-3:] == [
+        "▾ docs/new.md  +1 −0  new file  ▌ 1 line not pushed",
+        "            @@ -0,0 +1 @@",
+        "         1▌ +Hello",
+    ]
+    ours, theirs = view[-1], next(row for row in view if row.line and row.line.kind == "+")
+    assert _changed(ours) == Style(bgcolor=palette().unpushed)
+    assert _changed(theirs) == Style(bgcolor=palette().added)
+    assert "▌" not in theirs.text.plain
+
+
 def test_only_what_the_language_marks_is_colored():
     from purr.tui.code import highlighted
 

@@ -15,7 +15,10 @@ and the PR's review threads on GitHub: each in a box under its line, which ``tab
 closes to a line (resolved threads start that way) and opens again.
 
 Lines added and removed have a green or red background, under their code in its
-language's colors (see purr.tui.code). The rows are laid out in purr.tui.diffrows.
+language's colors (see purr.tui.code). With commits the agent made that aren't pushed
+yet, the diff is the PR as it'll be once they are, and the lines they changed have a
+blue one, with a bar beside them; ``u`` shows only those, and the hunks they're in. The
+rows are laid out in purr.tui.diffrows.
 
 What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, the
 hunk's header (or a row after the last hunk): ``tab`` there shows those lines, from the
@@ -40,7 +43,7 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widgets import Label
 
-from purr.diff import File, Gap, Line, parse
+from purr.diff import File, Gap, Line, mark_unpushed, only_unpushed, parse
 from purr.jobs import PurrError, Request
 from purr.messages import (
     DeleteGitHubComment,
@@ -71,14 +74,27 @@ if TYPE_CHECKING:
     from purr.tui.app import PurrApp
 
 
-def _diff_title(pr: PR, diff: PRDiff) -> str:
-    """``Diff #6756``, and what's in it that isn't on GitHub yet, if anything."""
+def _diff_title(pr: PR, diff: PRDiff, only: bool = False) -> str:
+    """``Diff #6756``, and what's in it that isn't on GitHub yet, if anything (``only``
+    that)."""
     if not diff.unpushed:
         return f"Diff #{pr.number}"
+    if only:
+        return f"Diff #{pr.number} · only what's not pushed yet"
     if not diff.commits:
         return f"Diff #{pr.number} · rebased, not pushed yet"
     commits = f"{diff.commits} commit{'s' * (diff.commits != 1)}"
     return f"Diff #{pr.number} · with {commits} not pushed yet"
+
+
+def _files(diff: PRDiff, only: bool = False) -> tuple[File, ...]:
+    """The diff's files, the lines the agent changed marked (if it changed any); ``only``
+    those, and the hunks they're in."""
+    files = parse(diff.diff)
+    if not diff.unpushed:
+        return files
+    marked = mark_unpushed(files, diff.moved, diff.pr_changes)
+    return only_unpushed(marked) if only else marked
 
 
 _SELECT = Binding.Group("Select", compact=True)
@@ -452,11 +468,19 @@ def _starts_a_change(row: Row) -> bool:
     return row.kind == "file" or (row.line is not None and row.line.kind == "@@")
 
 
+def _targets(files: Sequence[File]) -> set[tuple[str, int, str]]:
+    """Where a comment on the files' lines can be: (path, line, side)."""
+    return {(f.path, *target) for f in files for line in f.lines if (target := line.target())}
+
+
 def _changed(row: Row) -> Style:
-    """Green behind a line the diff adds, red behind one it removes (the theme's)."""
+    """Green behind a line the diff adds, red behind one it removes, blue behind one the
+    agent changed, not pushed yet (the theme's)."""
     if row.kind != "line" or row.line is None or row.line.kind not in ("+", "-"):
         return Style()
     colors = palette()
+    if row.line.unpushed:
+        return Style(bgcolor=colors.unpushed)
     return Style(bgcolor=colors.added if row.line.kind == "+" else colors.removed)
 
 
@@ -522,6 +546,7 @@ class DiffPane(Vertical):
         Binding("r", "reply", "Reply"),  # on a comment on GitHub; elsewhere, the repo's r
         Binding("x", "remove", "Delete"),
         Binding("e", "toggle_all", "All"),
+        Binding("u", "only_unpushed", "Not pushed"),  # with commits not pushed yet
         Binding("n", "next_change(1)", "Next change", group=_CHANGES),
         Binding("p", "next_change(-1)", "Previous change", group=_CHANGES),
         Binding("escape", "repo('unzoom')", "Zoom out"),  # zoomed: esc zooms out first
@@ -535,6 +560,7 @@ class DiffPane(Vertical):
         self.pr: PR | None = None
         self._diff = PRDiff(diff="")
         self._files: tuple[File, ...] = ()
+        self._only = False  # only what's not pushed yet (u)
         self._threads: list[dict] = []  # the PR's review threads on GitHub, once read
 
     @property
@@ -552,31 +578,42 @@ class DiffPane(Vertical):
         """The PR's diff at its head (with what the agent committed that's not pushed yet),
         with what's been said on it: first, on the PR itself (the conversation), then file
         by file."""
-        self.pr, self._diff, self._threads = pr, diff, []
-        self._files = (CONVERSATION, *parse(diff.diff))
+        self.pr, self._diff, self._threads, self._only = pr, diff, [], False
+        self._files = (CONVERSATION, *_files(diff))
         self.border_title = _diff_title(pr, diff)
         self.view.load(self._files)
         comments = await self._comments()
         self.view.show(comments, first_opened(self._files, diff.diff, comments))
+        self.refresh_bindings()  # u, with commits not pushed yet
         self._read_threads()
 
     async def update(self, pr: PR, diff: PRDiff) -> None:
         """The PR's diff again, if it changed (the agent committed, or pushed): the same
-        files open, the cursor on the file it was in."""
+        files open (and those the agent changed), the cursor on the file it was in."""
         if self.pr is None or pr.ref != self.pr.ref or diff == self._diff:
             return
         self.pr, self._diff = pr, diff
-        comments = await self._comments()  # first: what follows happens at once
+        self._only = self._only and bool(diff.unpushed)  # pushed: nothing left to show
+        await self._lay_out()
+
+    async def _lay_out(self) -> None:
+        """The diff's files again (all of them, or only what's not pushed yet): the same
+        files open, and those the agent changed; the cursor on the file it was in."""
+        assert self.pr is not None
+        diff = self._diff
+        files = (CONVERSATION, *_files(diff, self._only))
+        comments = await self._comments(files)  # first: what follows happens at once
         if self._diff is not diff:
             return  # another came meanwhile
         view = self.view
         opened = {file.path for i, file in enumerate(view.files) if i in view.opened}
         here = view.current()
         path = view.files[here.file].path if here else ""
-        self._files = (CONVERSATION, *parse(diff.diff))
-        self.border_title = _diff_title(pr, diff)
-        view.load(self._files)
-        view.show(comments, {i for i, file in enumerate(self._files) if file.path in opened})
+        self._files = files
+        self.border_title = _diff_title(self.pr, diff, self._only)
+        self.refresh_bindings()
+        view.load(files)
+        view.show(comments, {i for i, f in enumerate(files) if f.path in opened or f.unpushed})
         view.to_file(path)
 
     @on(DiffView.NeedsFile)
@@ -632,9 +669,17 @@ class DiffPane(Vertical):
         """Whether it's still this PR's diff: an answer can come after you've moved on."""
         return self.pr is not None and self.pr.ref == ref
 
-    async def _comments(self) -> list[Said]:
+    async def _comments(self, files: Sequence[File] | None = None) -> list[Said]:
         """Yours on this commit, those the agent proposes posting, the PR's threads, and
-        what's said on the PR itself (with its details)."""
+        what's said on the PR itself (with its details): showing only what's not pushed
+        yet, those on its lines (of ``files``, those shown)."""
+        found = await self._all_comments()
+        if not self._only:
+            return found
+        shown = _targets(files or self._files)
+        return [c for c in found if not c.path or (c.path, c.line, c.side) in shown]
+
+    async def _all_comments(self) -> list[Said]:
         assert self.pr is not None
         store = self.purr_app.purr.store
         head = self.pr.head_sha
@@ -658,6 +703,8 @@ class DiffPane(Vertical):
         if action == "reply":  # on a comment on GitHub; elsewhere r reviews (the repo's)
             row = self.view.current()
             return bool(row and row.said and row.said.source == "github")
+        if action == "only_unpushed":
+            return bool(self._diff.unpushed)
         return True
 
     def action_reply(self) -> None:
@@ -680,6 +727,12 @@ class DiffPane(Vertical):
 
     def action_toggle_all(self) -> None:
         self.view.toggle_all()
+
+    async def action_only_unpushed(self) -> None:
+        """Only the lines the agent changed, not pushed yet, and the hunks they're in; or
+        all of the diff again."""
+        self._only = not self._only
+        await self._lay_out()
 
     def action_next_change(self, step: int) -> None:
         self.view.next_change(step)

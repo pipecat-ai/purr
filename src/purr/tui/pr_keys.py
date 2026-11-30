@@ -275,6 +275,8 @@ class PRKeys(PurrView):
         try:
             if actions:
                 await self.purr_app.bus.request(DismissAction(action_id=actions[0].id))
+                if actions[0].kind == ActionKind.PUSH:
+                    self.notify("Dropped the agent's commits: the PR is as it is on GitHub")
             elif (current := await store.get_pr(pr.ref)) and current.replies:
                 await self.purr_app.bus.request(DismissReplies(pr=pr.ref))  # no reply needed
         except PurrError as e:

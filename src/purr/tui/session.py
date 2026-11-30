@@ -306,7 +306,8 @@ def _lower_first(label: str) -> str:
 
 
 def _push_question(action: PendingAction, shown: int = 3) -> Text:
-    """The agent proposes pushing the commits it made: which, the latest few."""
+    """The agent proposes pushing the commits it made: which, the latest few. x drops
+    them."""
     commits = action.payload.get("commits") or []
     text = Text(f"{action.description}?", style="bold")
     for commit in commits[:shown]:
@@ -314,8 +315,8 @@ def _push_question(action: PendingAction, shown: int = 3) -> Text:
         text.append(short(str(commit.get("subject", "")), 110))
     if len(commits) > shown:
         text.append(f"\n  and {len(commits) - shown} before", style="dim")
-    text.append("\n[a] push   [x] dismiss", style="bold")
-    text.append("   only if nobody pushed to it since", style="dim")
+    text.append("\n[a] push   [x] drop", style="bold")
+    text.append("   d shows them first · pushed only if nobody pushed to it since", style="dim")
     return text
 
 

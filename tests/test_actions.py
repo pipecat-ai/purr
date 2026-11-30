@@ -550,3 +550,46 @@ async def test_approving_a_push(tmp_path):
         finally:
             await runner.end()
             await asyncio.wait_for(task, 5)
+
+
+async def test_dismissing_a_push_drops_its_commits(tmp_path):
+    """x on a push: the agent's commits are dropped, the worktree back on the PR's head.
+    Dismissing a review doesn't touch the worktree."""
+    async with Store.connect(":memory:") as store:
+        await store.upsert_pr(
+            PR(repo=REF.repo, number=REF.number, title="Fix units", author="eric7h", url="u",
+               head_sha="abc", updated_at="2026-11-20T10:00:00Z")
+        )  # fmt: skip
+        review = await store.start_review(REF)
+        await store.finish_review(review.id, summary="Fine", findings=[])
+        await store.set_pr_state(REF, PRState.NEEDS_YOU)
+        payload = {"commit": "e0b9581", "onto": "abc", "repo": "eric7h/pipecat", "branch": "b"}
+        push = await store.add_pending_action(
+            REF, kind=ActionKind.PUSH, description="Push e0b9581", payload=payload
+        )
+        repos = FakeRepos(tmp_path)
+        worker = GitHubWorker(store=store, github=FakeGitHub(), repos=repos, interval=3600)
+        client = BaseWorker("client")
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker, client)
+        task = asyncio.create_task(runner.run(auto_end=False))
+        try:
+            await request(client, DismissAction(action_id=push.id), timeout=5)
+            assert repos.dropped == [(REF, "abc")]
+            assert (await store.get_pending_action(push.id)).status == ActionStatus.DISMISSED
+
+            # git refuses: dismissed all the same, and it says why.
+            again = await store.add_pending_action(
+                REF, kind=ActionKind.PUSH, description="Push e0b9581", payload=payload
+            )
+            repos.drop_error = GitError("locked")
+            with pytest.raises(Failed, match="Couldn't drop the agent's commits: locked"):
+                await request(client, DismissAction(action_id=again.id), timeout=5)
+            assert (await store.get_pending_action(again.id)).status == ActionStatus.DISMISSED
+
+            verdict = await store.add_pending_action(REF, kind=ActionKind.APPROVE, description="OK")
+            await request(client, DismissAction(action_id=verdict.id), timeout=5)
+            assert repos.dropped == [(REF, "abc")]
+        finally:
+            await runner.end()
+            await asyncio.wait_for(task, 5)
