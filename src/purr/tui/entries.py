@@ -125,6 +125,11 @@ def _render_set_aside(entry: dict, options: _RenderOptions) -> RenderableType:
     return Text(f"  ◼ Proposal set aside: {short(entry.get('text', ''))}", style="dim")
 
 
+def _render_news(entry: dict, options: _RenderOptions) -> RenderableType:
+    """What's new on GitHub, passed on to the agent: who said it."""
+    return Text(f"  ◆ New on GitHub, passed on to the agent: {entry.get('text', '')}", style="dim")
+
+
 # What a tool call is about: the first of these its input has (a description is
 # a subagent's task).
 _TOOL_TARGETS = ("command", "file_path", "pattern", "path", "url", "description")
@@ -214,6 +219,7 @@ _RENDERERS: dict[str, Callable[[dict, _RenderOptions], RenderableType | None]] =
     "thinking": _render_thinking,
     "user": _render_user,
     "set_aside": _render_set_aside,
+    "news": _render_news,
     "tool_use": _render_tool_use,
     "tool_result": _render_tool_result,
     "result": _render_result,

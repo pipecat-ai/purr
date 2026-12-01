@@ -228,6 +228,36 @@ async def test_replies_to_you_need_you_until_answered(setup):
     assert (pr.state, pr.replies) == (PRState.DONE, ())
 
 
+async def test_whats_said_on_a_pr_goes_out_when_it_changes(setup):
+    """For its agent: everything said on a PR Purr follows, when a poll finds it changed."""
+    from purr.messages import SaidOnGitHub
+    from purr.models import Remark
+
+    store, github, worker, client = setup
+    await client.next_event(Synced)
+    ref = PRRef("pipecat-ai/pipecat", 1)
+    github.assigned = [remote(1, assignees=("me",))]
+    await worker.poll()
+    assert (await client.next_event(PRChanged)).change == PRChange.ASSIGNED
+    review = await store.start_review(ref)  # reviewed: Purr follows it
+    await store.finish_review(review.id, summary="Fine", findings=[])
+    await store.set_pr_state(ref, PRState.NEEDS_YOU)
+    alice = Remark("alice", "Is this safe?", "2026-11-21T10:00:00Z")
+    github.said = {ref: [alice]}
+    github.assigned = [remote(1, assignees=("me",), updated_at="2026-11-21T10:00:00Z")]
+    await worker.poll()
+    event = await client.next_event(SaidOnGitHub)
+    assert (event.pr, event.said) == (str(ref), [alice])
+    # Read again, the same: nothing goes out.
+    github.assigned = [remote(1, assignees=("me",), updated_at="2026-11-21T10:05:00Z")]
+    await worker.poll()
+    bob = Remark("bob", "LGTM", "2026-11-21T11:00:00Z", review="APPROVED")
+    github.said = {ref: [alice, bob]}
+    github.assigned = [remote(1, assignees=("me",), updated_at="2026-11-21T11:00:00Z")]
+    await worker.poll()
+    assert (await client.next_event(SaidOnGitHub)).said == [alice, bob]
+
+
 async def _reviewed(store, github, worker, number: int) -> PRRef:
     """A PR assigned to you, at ``def``, reviewed with no verdict yet: it needs you."""
     ref = PRRef("pipecat-ai/pipecat", number)

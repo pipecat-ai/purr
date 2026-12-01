@@ -135,6 +135,20 @@ class Reply:
     where: str = ""
 
 
+@dataclass(frozen=True)
+class Remark:
+    """Something anyone said on a PR on GitHub: a comment on it, a review's text
+    (``review``: its state, ``APPROVED``...), or a comment in a review thread (``where``:
+    ``path:line``). ``yours`` if you said it."""
+
+    author: str
+    body: str
+    at: str
+    where: str = ""
+    review: str = ""
+    yours: bool = False
+
+
 @dataclass
 class PR:
     repo: str

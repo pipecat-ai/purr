@@ -492,3 +492,23 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
         "mcp__purr__propose_action",
         "mcp__purr__get_review_threads",
     ]
+
+
+def test_whats_new_on_github_in_a_note_and_the_transcript():
+    from purr.models import Remark
+    from purr.review.agent import _as_entries, news_note
+
+    note = news_note(
+        [
+            Remark("alice", "Race?", "t1", "bus.py:4"),
+            Remark("bob", "Ship it", "t2", review="APPROVED"),
+            Remark("me", "Thanks", "t3", yours=True),
+        ]
+    )
+    assert "(from alice, bob, me)" in note
+    assert "- alice, on bus.py:4 (t1): Race?" in note
+    assert "- bob, in a review (approved) (t2): Ship it" in note
+    assert "- me (the user), on the PR (t3): Thanks" in note
+    news = {"kind": "news", "text": "alice, bob, me"}
+    assert _as_entries(note + "Thoughts?") == [news, {"kind": "user", "text": "Thoughts?"}]
+    assert _as_entries(note) == [news]  # while it works: alone

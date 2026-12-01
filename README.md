@@ -21,6 +21,7 @@ It was first built to help review the pull requests sent to
 - Suggests what to review next, from the PRs nobody has taken.
 - Groups PRs by what they need from you.
 - Lets you talk to the agent about each PR, and comment on lines of the diff.
+- Tells the agent what's new on the PR's conversation on GitHub, even while it works.
 - Posts reviews, pushes changes and merges, one key each, as you.
 - Follows several repos at once.
 - Asks before doing anything risky, and can run in a sandbox.
