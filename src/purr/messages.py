@@ -353,6 +353,8 @@ class PRDiff:
             the lines they added.
         pr_changes: How the PR on GitHub changes its base (a diff with no context), from
             where ``diff`` starts: to mark the base's lines the commits removed, not the PR.
+        same_base: Whether ``diff`` starts where the PR's on GitHub does (not rebased), so
+            its base's lines are numbered as GitHub has them, to comment on.
     """
 
     diff: str
@@ -360,6 +362,7 @@ class PRDiff:
     commits: int = 0
     moved: str = ""
     pr_changes: str = ""
+    same_base: bool = True
 
 
 @dataclass(kw_only=True)

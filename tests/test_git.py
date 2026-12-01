@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from purr.diff import mark_unpushed, mover, parse
+from purr.diff import mover, parse
 from purr.git import GitError, GitRepos, Local, Unpushed, push_url
 from purr.models import PR, PRRef
+from purr.unpushed import mark_unpushed
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -443,6 +444,7 @@ async def test_the_diff_has_what_the_agent_committed(tmp_path, upstream):
     assert await repos.local(pr) == Local(rebased, 0)
     diff = await repos.local_diff(pr, Local(rebased, 0))
     assert diff and "+zero" in diff and "main.txt" not in diff
+    assert not await repos.same_base(pr, Local(rebased, 0))  # the base's lines moved
 
     # The PR moved on (someone pushed): the worktree's of an older head, not its new one.
     git(upstream, "checkout", "-q", "feature")
@@ -467,7 +469,7 @@ async def test_the_diff_marks_what_the_agent_changed(tmp_path, upstream):
     pr = open_pr(7, head)
     path = await repos.checkout(pr.ref, head)
 
-    (path / "a.txt").write_text("zero\ntwo\n")  # a line above the PR's
+    (path / "a.txt").write_text("zero\nTWO\n")  # a line above the PR's, and the PR's changed
     (path / "keep.txt").write_text("k2\n")  # one of main's, removed
     git(path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "Fix")
     local = await repos.local(pr)
@@ -477,9 +479,15 @@ async def test_the_diff_marks_what_the_agent_changed(tmp_path, upstream):
     files = mark_unpushed(
         parse(diff), await repos.moved(pr, local), await repos.pr_changes(pr, local)
     )
-    lines = {(file.path, line.text): line.unpushed for file in files for line in file.lines}
-    assert lines[("a.txt", "+zero")] and lines[("keep.txt", "-k1")]
-    assert not lines[("a.txt", "+two")] and not lines[("a.txt", "-one")]  # the PR's
+    a, keep = files
+    assert [(line.text, line.unpushed) for line in a.lines[1:]] == [
+        ("-one", False),  # the PR's
+        ("-two", True),  # the PR's line, which the agent changed: put back
+        ("+zero", True),
+        ("+TWO", True),
+    ]
+    assert [line.text for line in keep.lines if line.unpushed] == ["-k1"]
+    assert await repos.same_base(pr, local)
 
 
 async def test_dropping_what_the_agent_committed(tmp_path, upstream):

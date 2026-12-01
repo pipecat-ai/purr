@@ -27,7 +27,7 @@ on: GitHub takes comments only on the diff's lines.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -43,7 +43,7 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widgets import Label
 
-from purr.diff import File, Gap, Line, mark_unpushed, only_unpushed, parse
+from purr.diff import File, Gap, Line, mover, parse
 from purr.jobs import PurrError, Request
 from purr.messages import (
     DeleteGitHubComment,
@@ -69,6 +69,7 @@ from purr.tui.keys import pane_keys
 from purr.tui.prompt import PromptArea
 from purr.tui.scrolling import glide_to, going_to
 from purr.tui.theme import palette
+from purr.unpushed import mark_unpushed, only_unpushed
 
 if TYPE_CHECKING:
     from purr.tui.app import PurrApp
@@ -399,17 +400,19 @@ class DiffView(ScrollView, can_focus=True):
         if row is None:
             return []
         if self.anchor is None:
-            return [row.line] if row.line and row.line.target() else []
+            return [row.line] if row.line and _quotable(row.line) else []
         low, high = sorted((self.anchor, self.cursor))
         chosen = (r.line for r in self._rows[low : high + 1] if r.file == row.file)
-        return [line for line in chosen if line and line.target()]
+        return [line for line in chosen if line and _quotable(line)]
 
     def quote(self) -> Quote | None:
-        """What's selected, as a quote of the diff; None if it isn't on a line of it."""
+        """What's selected, as a quote of the diff; None if it isn't on a line of it (one
+        of the PR's the agent removed, put back, has no number of its own)."""
         row, lines = self.current(), self.selected()
-        if row is None or not lines:
+        targets = [target for line in lines if (target := line.target())]
+        if row is None or not targets:
             return None
-        (start, start_side), (end, side) = lines[0].target(), lines[-1].target()  # type: ignore[misc]
+        (start, start_side), (end, side) = targets[0], targets[-1]
         text = "\n".join(line.text for line in lines)
         return Quote(self.files[row.file].path, start, start_side, end, side, text)
 
@@ -462,6 +465,12 @@ class DiffView(ScrollView, can_focus=True):
         return Style(bgcolor=self.get_component_rich_style(component).bgcolor)
 
 
+def _quotable(line: Line) -> bool:
+    """A line of the diff to ask about: one with a number, or one of the PR's the agent
+    removed (put back, with none)."""
+    return bool(line.target()) or line.unpushed
+
+
 def _starts_a_change(row: Row) -> bool:
     """A file's line, or a hunk's ``@@`` (lines left out above it, or not): where n and p
     go."""
@@ -476,11 +485,13 @@ def _targets(files: Sequence[File]) -> set[tuple[str, int, str]]:
 def _changed(row: Row) -> Style:
     """Green behind a line the diff adds, red behind one it removes, blue behind one the
     agent changed, not pushed yet (the theme's)."""
-    if row.kind != "line" or row.line is None or row.line.kind not in ("+", "-"):
+    if row.kind != "line" or row.line is None:
         return Style()
     colors = palette()
-    if row.line.unpushed:
+    if row.line.unpushed:  # one it put back, the base's, too
         return Style(bgcolor=colors.unpushed)
+    if row.line.kind not in ("+", "-"):
+        return Style()
     return Style(bgcolor=colors.added if row.line.kind == "+" else colors.removed)
 
 
@@ -525,6 +536,11 @@ class CommentScreen(ModalScreen[str | None]):
 
 
 _CHANGES = Binding.Group("Changes", compact=True)  # files, and an opened file's hunks
+# Lines of the PR GitHub has, but not where they are here (see DiffPane._on_github).
+_ELSEWHERE = (
+    "GitHub has these lines elsewhere: the PR was rebased here, and isn't pushed yet. Push "
+    "it first (a), or ask the agent about them (enter)."
+)
 
 
 class DiffPane(Vertical):
@@ -833,18 +849,20 @@ class DiffPane(Vertical):
         elif said and said.mine:
             screen = CommentScreen(f"Your comment on {_mine_text(said.mine)}", said.mine.body)
             self._write(screen, partial(self._rewrite_mine, said))
-        elif quote := self._quoted(row):
+        elif (quote := self._quoted(row)) and not (on_github := self._on_github(quote)):
+            self.notify(_ELSEWHERE)
+        elif quote and on_github:
             heading = f"Your comment on {_where_text(quote)} (posted when you save it)"
-            self._write(CommentScreen(heading), partial(self._post_on_lines, quote))
+            self._write(CommentScreen(heading), partial(self._post_on_lines, on_github))
         else:
             self.notify("Comments go on lines of the diff (or the conversation, at the top).")
 
     def _no_comments_here(self, said: Said | None) -> str:
         """Why GitHub won't take a comment on what's selected, if it won't."""
-        if self._diff.unpushed and not (said and said.mine):
+        if not (said and said.mine) and any(line.unpushed for line in self.view.selected()):
             return (
-                "This diff has commits that aren't pushed yet, and GitHub takes comments only "
-                "on lines it has. Push them first (a), or ask the agent about these (enter)."
+                "That's the agent's, not pushed yet, and GitHub takes comments only on lines "
+                "it has. Push it first (a), or ask the agent about it (enter)."
             )
         if self.view.outside_selected():
             return (
@@ -861,6 +879,23 @@ class DiffPane(Vertical):
                 await save(body)
 
         self.app.push_screen(screen, saved)
+
+    def _on_github(self, quote: Quote) -> Quote | None:
+        """Where the quoted lines are on GitHub: with commits not pushed yet, the PR's lines
+        are numbered as they'll be, and GitHub has them where they are now. None if it
+        doesn't have them (the agent changed them, or the base's, after a rebase)."""
+        diff = self._diff
+        if not diff.unpushed:
+            return quote
+        back = mover(diff.moved, back=True)
+
+        def there(line: int, side: str) -> int:
+            if side == "LEFT":  # the base's: as on GitHub, unless rebased
+                return line if diff.same_base else 0
+            return back(quote.path, line)
+
+        start, end = there(quote.start, quote.start_side), there(quote.end, quote.side)
+        return replace(quote, start=start, end=end) if start and end else None
 
     async def _post_on_lines(self, quote: Quote, body: str) -> None:
         assert self.pr is not None

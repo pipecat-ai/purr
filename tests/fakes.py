@@ -155,6 +155,9 @@ class FakeRepos:
     async def pr_changes(self, pr, local):
         return getattr(self, "pr_changed", {}).get(pr.ref, "")
 
+    async def same_base(self, pr, local):
+        return pr.ref not in getattr(self, "rebased", set())
+
     async def file_at(self, pr, path, commit=""):
         return getattr(self, "files", {}).get((pr.ref, path))
 

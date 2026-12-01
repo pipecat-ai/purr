@@ -1,6 +1,6 @@
 """Reading a PR's diff: files, numbered lines, and where a comment on each goes."""
 
-from purr.diff import mark_unpushed, mover, only_unpushed, parse
+from purr.diff import mover, parse
 
 DIFF = """\
 diff --git a/src/bus.py b/src/bus.py
@@ -154,73 +154,10 @@ def test_paths_git_quotes():
     assert unquoted("plain/path.py") == "plain/path.py"
 
 
-# The base: a b c d e. The PR changes b to B. The agent changes B to B2 (the PR's line),
-# removes d (the base's, which the PR kept) and adds f. And y.py is the PR's alone.
-AS_ITLL_BE = """\
-diff --git a/x.py b/x.py
---- a/x.py
-+++ b/x.py
-@@ -1,5 +1,5 @@
- a
--b
-+B2
- c
--d
- e
-+f
-diff --git a/y.py b/y.py
---- a/y.py
-+++ b/y.py
-@@ -1 +1 @@
--old
-+new
-@@ -40 +40 @@
--old 40
-+new 40
-"""
-AGENTS = """\
-diff --git a/x.py b/x.py
-@@ -2 +2 @@
--B
-+B2
-@@ -4 +3,0 @@
--d
-@@ -5,0 +5 @@
-+f
-"""
-PRS = """\
-diff --git a/x.py b/x.py
-@@ -2 +2 @@
--b
-+B
-diff --git a/y.py b/y.py
-@@ -1 +1 @@
--old
-+new
-@@ -40 +40 @@
--old 40
-+new 40
-"""
-
-
-def test_the_lines_the_agent_changed_are_marked():
-    """In the PR's diff as it'll be once the agent's commits are pushed: the lines they
-    add, and the base's they remove that the PR kept. The PR's own aren't."""
-    x, y = mark_unpushed(parse(AS_ITLL_BE), AGENTS, PRS)
-    marked = [line.text for line in x.lines if line.unpushed]
-    assert marked == ["+B2", "-d", "+f"]  # not -b: the PR removed it
-    assert (x.unpushed, y.unpushed) == (3, 0)
-    # git couldn't tell how the PR changes its base: removed lines aren't marked.
-    x, _ = mark_unpushed(parse(AS_ITLL_BE), AGENTS, "")
-    assert [line.text for line in x.lines if line.unpushed] == ["+B2", "+f"]
-
-
-def test_only_what_isnt_pushed_yet():
-    """The files the agent changed, with only the hunks it changed."""
-    files = mark_unpushed(parse(AS_ITLL_BE), AGENTS, PRS)
-    assert [file.path for file in only_unpushed(files)] == ["x.py"]
-    # In y.py, the agent changed the line 40, not 1: only its hunk.
-    moved = "diff --git a/y.py b/y.py\n@@ -40 +40 @@\n-new 40\n+newer 40\n"
-    y = parse(AS_ITLL_BE.replace("+new 40", "+newer 40"))[1]
-    (only,) = only_unpushed(mark_unpushed((y,), moved, PRS))
-    assert [line.text for line in only.lines] == ["@@ -40 +40 @@", "-old 40", "+newer 40"]
+def test_where_lines_were_before_more_commits():
+    """Back the other way: by a line's number after the commits, where it was before."""
+    changes = "diff --git a/bus.py b/bus.py\n@@ -2,0 +3,2 @@\n+a\n+b\n@@ -8 +10 @@\n-x\n+y\n"
+    back = mover(changes, back=True)
+    assert [back("bus.py", n) for n in (1, 2, 3, 4, 5, 9, 10, 11)] == [1, 2, 0, 0, 3, 7, 0, 9]
+    made = "diff --git a/new.py b/new.py\nnew file mode 100644\n@@ -0,0 +1 @@\n+x\n"
+    assert mover(made, back=True)("new.py", 1) == 0  # it wasn't there before

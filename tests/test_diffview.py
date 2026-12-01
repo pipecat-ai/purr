@@ -198,9 +198,9 @@ def test_the_agents_lines_on_blue_with_a_bar_and_their_files_opened():
     many on their file's line, opened at first."""
     from rich.style import Style
 
-    from purr.diff import mark_unpushed
     from purr.tui.diffview import _changed
     from purr.tui.theme import palette
+    from purr.unpushed import mark_unpushed
 
     agents = "diff --git a/docs/new.md b/docs/new.md\n@@ -0,0 +1 @@\n+Hello\n"
     files = mark_unpushed(parse(DIFF), agents, "")
@@ -369,3 +369,22 @@ async def test_what_you_select_is_highlighted_both_ways():
             # Both lines selected() takes are highlighted: where you started, too.
             assert len(view.selected()) == 2
             assert view._highlight(line) != Style() and view._highlight(view.cursor) != Style()
+
+
+def test_comments_go_where_github_has_the_lines():
+    """With commits not pushed yet, the PR's lines are numbered as they'll be: a comment
+    goes where GitHub has them now. The base's, as they are, unless the PR was rebased."""
+    from purr.messages import PRDiff
+    from purr.models import Quote
+    from purr.tui.diffview import DiffPane
+
+    pane = DiffPane()
+    two_above = "diff --git a/bus.py b/bus.py\n@@ -2,0 +3,2 @@\n+a\n+b\n@@ -8 +10 @@\n-x\n+y\n"
+    pane._diff = PRDiff(diff="", unpushed="f00d", commits=1, moved=two_above)
+    quote = Quote("bus.py", 5, "LEFT", 9, "RIGHT", "")
+    assert pane._on_github(quote) == Quote("bus.py", 5, "LEFT", 7, "RIGHT", "")
+    assert pane._on_github(Quote("bus.py", 10, "RIGHT", 10, "RIGHT", "")) is None  # changed
+    pane._diff = PRDiff(diff="", unpushed="f00d", moved=two_above, same_base=False)
+    assert pane._on_github(quote) is None
+    pane._diff = PRDiff(diff="")  # all on GitHub: as it is
+    assert pane._on_github(quote) is quote
