@@ -91,6 +91,8 @@ from purr.workers.slots import Slots
 
 STOPPED = "Stopped by you"  # a first review you stopped: its error
 STOP_AHEAD = 180  # seconds a stop before a run waits for it: the lead's planning, at most
+# The runs that start from the PR against its base, as it is now (see _compared).
+_COMPARED = ("review", "rereview")
 
 
 def _repo(repo: str) -> str:
@@ -575,6 +577,14 @@ class ReviewWorker(BaseWorker):
 
     # -- Running ----------------------------------------------------------------------
 
+    async def _fetch_bases(self, run: _Run) -> None:
+        """The PR's base, and the default branch with the repo's skills, fetched now: the
+        review follows them as they are. If that fails, as they were fetched last."""
+        try:
+            await self._repos.fetch_bases(run.pr)
+        except GitError as e:
+            logger.warning(f"Couldn't fetch {run.ref}'s base: {e}")
+
     async def _repo_plugin(self, repo: str) -> Path | None:
         """The repo's skills and agents; a review goes ahead without them if they fail."""
         try:
@@ -673,6 +683,8 @@ class ReviewWorker(BaseWorker):
         if run.followup:
             await self._store.set_pr_state(run.ref, PRState.REVIEWING)
             await self.send_bus_message(PRListUpdated(source=self.name))
+        if run.kind in _COMPARED:
+            await self._fetch_bases(run)
         run.plugin = await self._repo_plugin(run.ref.repo)
         if run.kind != "review":
             return
@@ -694,7 +706,7 @@ class ReviewWorker(BaseWorker):
             # It never really started: begin again, under the same session ID.
             run.resume = False
             run.prompt = review_prompt(run.pr, run.skill)
-        if run.kind in ("review", "rereview"):
+        if run.kind in _COMPARED:
             run.prompt = await self._compared(run) + run.prompt
         await self._progress(ref, "Reviewing" if not run.followup else "Thinking")
         author = "you" if run.kind == "message" else "purr"

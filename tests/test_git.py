@@ -152,13 +152,12 @@ async def test_repo_plugin_comes_from_the_default_branch(tmp_path, upstream):
     agent_md = (plugin / "agents/researcher.md").read_text()
     assert agent_md == "---\nname: researcher\ntools: Read\n---\nDig.\n"
 
-    # Built once per version of the skills.
+    # Built once per version of the skills; a review fetches the default branch first.
     assert await repos.plugin("pipecat-ai/pipecat") == plugin
     (upstream / ".claude/skills/code-review/checklist.md").write_text("- Docs?\n")
     git(upstream, "commit", "-qam", "docs")
-    await repos.checkout(
-        PRRef("pipecat-ai/pipecat", 7), git(upstream, "rev-parse", "refs/pull/7/head")
-    )
+    head = git(upstream, "rev-parse", "refs/pull/7/head")
+    await repos.fetch_bases(replace(open_pr(7, head), repo="pipecat-ai/pipecat"))
     newer = await repos.plugin("pipecat-ai/pipecat")
     assert newer != plugin and not plugin.exists()
     assert (newer / "skills/code-review/checklist.md").read_text() == "- Docs?\n"
@@ -220,6 +219,32 @@ async def test_open_prs_are_synced_and_diffed_locally(tmp_path, upstream):
     # Closed: its ref goes.
     await repos.sync("a/b", [])
     assert await repos.diff(moved) is None
+
+
+async def test_bases_are_fetched_for_a_review_not_every_so_often(tmp_path, upstream):
+    """A sync with no PR moved doesn't fetch; a review fetches the PR's base first, and
+    the default branch with it, for its guidelines. A base the clone doesn't have yet (a
+    PR moved onto another branch, its head the same) a sync does fetch."""
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    seven = open_pr(7, git(upstream, "rev-parse", "refs/pull/7/head"))
+    await repos.sync("a/b", [seven])
+    clone = repos.clone_path("a/b")
+    (upstream / "CLAUDE.md").write_text("Be kind.\n")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "guidelines")
+    main = git(upstream, "rev-parse", "main")
+
+    await repos.sync("a/b", [seven])  # nothing moved: main as it was
+    assert git(clone, "rev-parse", "refs/purr/heads/main", "refs/purr/base").split() != [main] * 2
+
+    await repos.checkout(seven.ref, seven.head_sha)
+    assert (await repos.compare_with_base(seven, [seven])).fetched
+    assert git(clone, "rev-parse", "refs/purr/heads/main", "refs/purr/base").split() == [main] * 2
+    assert await repos.guidelines("a/b") == "### CLAUDE.md\n\nBe kind."
+
+    git(upstream, "branch", "next", "main")
+    await repos.sync("a/b", [replace(seven, base="next")])
+    assert git(clone, "rev-parse", "refs/purr/heads/next") == main
 
 
 async def test_what_a_pr_changes_line_by_line(tmp_path, upstream):

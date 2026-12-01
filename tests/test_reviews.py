@@ -410,11 +410,12 @@ async def test_a_review_starts_from_its_base_as_it_is_now(make):
     [shown] = [m for m in s.client.of(SessionMessage) if m.message.get("kind") == "base"]
     assert shown.message["text"] == f"{summary} · merges cleanly"
     assert s.repos.compared_with == [(REF, 1)]  # with the repo's open PRs: this one
+    assert s.repos.fetched == [REF]  # first, for the repo's skills
     await eventually(lambda: REF not in reviews.running)
 
     await s.client.request(SendMessage(pr=REF, text="Thoughts?"))
     await eventually(lambda: len(s.agent.runs) == 2)
-    assert "Compared with" not in s.agent.runs[1]["prompt"]
+    assert "Compared with" not in s.agent.runs[1]["prompt"] and s.repos.fetched == [REF]
     await eventually(lambda: REF not in reviews.running)
 
     del s.repos.compared  # git can't tell
@@ -422,7 +423,7 @@ async def test_a_review_starts_from_its_base_as_it_is_now(make):
     assert await reviews.rereview(REF)
     await eventually(lambda: len(s.agent.runs) == 3)
     assert s.agent.runs[2]["prompt"].startswith("The author pushed new commits")
-    assert len(s.repos.compared_with) == 2
+    assert len(s.repos.compared_with) == 2 and s.repos.fetched == [REF, REF]
 
 
 async def test_follow_up_continues_the_session(make):
