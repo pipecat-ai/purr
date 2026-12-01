@@ -473,3 +473,22 @@ def test_a_background_tasks_progress_becomes_an_entry():
     assert transcript_entries(message) == [
         {"kind": "task_progress", "id": "a1", "text": "Bug scan", "tool": "Grep", "tools": 14}
     ]
+
+
+def test_purrs_own_tools_are_allowed_outright(tmp_path):
+    """They only tell Purr things: no permission prompt, and no auto mode classifier, which
+    took a proposal to post a review for posting it and denied it."""
+    from purr.models import PR
+    from purr.review.agent import ClaudeReviewAgent
+
+    pr = PR(repo="a/b", number=1, title="t", author="x", url="u", head_sha="h", updated_at="")
+    options = ClaudeReviewAgent()._options(
+        pr=pr, worktree=tmp_path, session_id="s", resume=False, callbacks=None, guidelines="",
+        plugin=None, skill=None, plan=None, model=None,
+    )  # fmt: skip
+    assert options.permission_mode == "auto"
+    assert options.allowed_tools == [
+        "mcp__purr__submit_review",
+        "mcp__purr__propose_action",
+        "mcp__purr__get_review_threads",
+    ]
