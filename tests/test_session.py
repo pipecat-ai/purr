@@ -212,6 +212,22 @@ def test_the_merge_box_offers_the_agents_rebase_for_conflicts():
     assert not can_rebase(theirs)
 
 
+def test_the_merge_box_offers_your_approval_when_its_missing():
+    from purr.messages import MergeReadiness
+    from purr.models import MergeCheck
+    from purr.tui.merge_box import can_approve, render_merge
+
+    pr = PR("a/b", 7, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    check = MergeCheck(head_sha="abc", base="main", method="merge", mergeable="MERGEABLE")
+    missing = ["You haven't approved it"]
+    readiness = MergeReadiness(check=check, blockers=missing, concerns=[], approve=True)
+    shown = str(render_merge(pr, readiness))
+    assert "✗ You haven't approved it" in shown and "[a] approve it   [x] close" in shown
+    assert "check again" not in shown and can_approve(readiness)
+    # A rebase comes first: approving would be of what's about to change.
+    assert not can_approve(MergeReadiness(**{**vars(readiness), "rebase": True}))
+
+
 def test_the_merge_box_waits_while_github_works_out_if_it_can_be_merged():
     from dataclasses import replace
 

@@ -264,13 +264,15 @@ class MergeReadiness:
     email the merge goes out with: yours to git in the repo ("" if git has none, and
     GitHub picks). ``rebase``: the agent can rebase it (a asks it to): it has conflicts,
     its branch takes your pushes, and it's been reviewed here, so there's a conversation
-    to ask in."""
+    to ask in. ``approve``: a approves it as it is, reviewed or not: you haven't, and
+    nothing's proposed on it to decide first."""
 
     check: MergeCheck
     blockers: list[str]  # no merging past these
     concerns: list[str]  # merging anyway is your call
     email: str = ""
     rebase: bool = False
+    approve: bool = False
 
 
 @dataclass(kw_only=True)

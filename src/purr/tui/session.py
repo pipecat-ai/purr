@@ -55,7 +55,14 @@ from purr.tui.commands import (
 from purr.tui.entries import proposal_in, render_entry, short
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
-from purr.tui.merge_box import SPIN_SECONDS, can_rebase, can_run_ci, render_merge, settling
+from purr.tui.merge_box import (
+    SPIN_SECONDS,
+    can_approve,
+    can_rebase,
+    can_run_ci,
+    render_merge,
+    settling,
+)
 from purr.tui.overview import details_line, render_overview
 from purr.tui.prompt import HistorySearchScreen, PromptArea
 from purr.tui.theme import palette, theme_names
@@ -143,6 +150,8 @@ class SessionState:
             return "Run CI"
         if can_rebase(self.merge):
             return "Rebase"
+        if can_approve(self.merge):
+            return "Approve PR"
         if self.actions:  # what the agent proposes (the oldest)
             return A_DOES[self.actions[0].kind]
         if self.mine:
@@ -343,9 +352,15 @@ def _replies_question(pr: PR, state: SessionState) -> Text | None:
 
 
 def _verdict_question(pr: PR, state: SessionState) -> Text | None:
-    """Reviewed, and nothing's proposed or said to you: it waits for your verdict alone."""
+    """It waits for your verdict alone (see _verdict_due), reviewed or not."""
     if not state.verdict_due or state.mine:
         return None
+    if pr.state == PRState.NOT_REVIEWED:
+        return Text.assemble(
+            ("Not reviewed, and no verdict yet.", "bold"),
+            ("\n[a] approve PR", "bold"),
+            ("   with no review, or r has the agent review it", "dim"),
+        )
     return Text.assemble(
         ("No verdict yet.", "bold"),
         ("\n[a] approve PR", "bold"),
@@ -354,10 +369,14 @@ def _verdict_question(pr: PR, state: SessionState) -> Text | None:
 
 
 def _verdict_due(pr: PR, review: Review | None, actions: list[PendingAction]) -> bool:
-    """A PR in Needs you, reviewed, with nothing proposed or said to you: it waits for your
-    verdict alone."""
-    reviewed = review is not None and review.status == ReviewStatus.FINISHED
+    """It waits for your verdict alone, with nothing proposed or said to you: in Needs you,
+    reviewed; or not reviewed, since approving a PR needs no review (a simple one, you
+    can read yourself)."""
     alone = not actions and not pr.replies
+    if pr.state == PRState.NOT_REVIEWED:
+        as_it_is = pr.verdict is not None and pr.verdict.head == pr.head_sha
+        return alone and not as_it_is
+    reviewed = review is not None and review.status == ReviewStatus.FINISHED
     return pr.state == PRState.NEEDS_YOU and reviewed and alone
 
 

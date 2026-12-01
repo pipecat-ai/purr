@@ -60,6 +60,7 @@ from purr.models import (
     ActionStatus,
     DraftComment,
     GHState,
+    MergeCheck,
     PendingAction,
     PRChange,
     PRRef,
@@ -346,12 +347,16 @@ class GitHubWorker(BaseWorker):
     async def _settle(self, pr: PR) -> None:
         """Where it rests, if it needed you and no agent is at it: done once you've given
         your verdict, not reviewed if only replies on GitHub brought a PR Purr never
-        reviewed here, else it still needs you (see Store.resting_state)."""
-        if pr.state != PRState.NEEDS_YOU or pr.gh_state != GHState.OPEN:
+        reviewed here, else it still needs you (see Store.resting_state). Not reviewed,
+        it's done once you've given your verdict: you approved it without a review."""
+        if pr.state not in (PRState.NEEDS_YOU, PRState.NOT_REVIEWED):
             return
-        if await self._store.running(pr.ref):
+        if pr.gh_state != GHState.OPEN or await self._store.running(pr.ref):
             return
-        await self._store.set_pr_state(pr.ref, await self._store.resting_state(pr.ref))
+        if pr.state == PRState.NEEDS_YOU:
+            await self._store.set_pr_state(pr.ref, await self._store.resting_state(pr.ref))
+        elif await self._store.decided(pr.ref):
+            await self._store.set_pr_state(pr.ref, PRState.DONE)
 
     def _needs_full_sync(self, repo: Repo) -> bool:
         last = self._last_full_sync.get(repo.name)
@@ -754,7 +759,15 @@ class GitHubWorker(BaseWorker):
             concerns=concerns(check, me),
             email=await self._repos.email(ref.repo) if self._repos else "",
             rebase=conflicts(check) and check.pushable and await self._talked(ref),
+            approve=await self._approvable(pr, check, approved),
         )
+
+    async def _approvable(self, pr: PR, check: MergeCheck, approved: str | None) -> bool:
+        """You can approve it as it is from the merge box: you haven't, Purr knows its head
+        (that's what an approval is of), and nothing's proposed on it to decide first."""
+        if approved == check.head_sha or check.head_sha != pr.head_sha:
+            return False
+        return not await self._store.pending_actions(pr.ref)
 
     async def _talked(self, ref: PRRef) -> bool:
         """It's been reviewed here: there's a conversation with its agent to ask in."""
