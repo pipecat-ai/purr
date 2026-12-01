@@ -339,14 +339,19 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: isinstance(app.screen, MainScreen))
         assert prompt.text == "is it safe?" and focused(app) == "prompt"
 
-        # Several lines: ctrl+j, or a backslash at the end, starts a new one.
+        # Several lines: shift+enter, ctrl+j (in any terminal), or a backslash at the end,
+        # starts a new one.
         await until(pilot, lambda: reviewed not in app.purr.runner.get_worker("reviews").running)
-        await pilot.press("ctrl+u", *"first", "ctrl+j", *"second\\", "enter", *"third", "enter")
-        await until(pilot, lambda: agent.runs[-1]["prompt"].endswith("first\nsecond\nthird"))
+        lines = "first\nsecond\nthird\nfourth"
+        await pilot.press(
+            *("ctrl+u", *"first", "ctrl+j", *"second\\", "enter", *"third", "shift+enter"),
+            *(*"fourth", "enter"),
+        )
+        await until(pilot, lambda: agent.runs[-1]["prompt"].endswith(lines))
         assert prompt.text == ""
         # ↑ on the first line goes back in history; on a later line, up a line.
         await pilot.press("up")
-        assert prompt.text == "first\nsecond\nthird"
+        assert prompt.text == lines
 
         # Page up and down scroll the transcript while typing.
         log = app.main.repo.session.query_one("#transcript")
@@ -412,7 +417,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: home(app))
         await pilot.press("enter")
         await until(pilot, lambda: in_repo(app))
-        assert focused(app) == "prs" and prompt.text == "first\nsecond\nthird"
+        assert focused(app) == "prs" and prompt.text == lines
         # ...and in the list, the list's.
         await until(pilot, lambda: {"Home", "PR", "Search", "Mark"} <= footer(app))
         assert {"Claude Code", "Thinking"} <= footer(app) and not footer(app) & {"Ask", "Quit"}

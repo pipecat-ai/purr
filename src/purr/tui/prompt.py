@@ -1,8 +1,9 @@
 """The PR session's prompt: several lines, with a shell-style history.
 
-``enter`` sends; ``ctrl+j`` (or ``shift+enter``/``alt+enter`` where the terminal
-tells them apart, or a ``\\`` at the end of the line) starts a new line, and
-pasting keeps the lines. ↑/↓ (ctrl+p/n) on the first/last line go through what
+``enter`` sends; ``shift+enter`` starts a new line where the terminal tells it from
+``enter`` (tmux doesn't, unless set up to), and ``ctrl+j`` (a line feed) does in any
+terminal, as does a ``\\`` at the end of the line, as in Claude Code.
+Pasting keeps the lines. ↑/↓ (ctrl+p/n) on the first/last line go through what
 you asked on this PR, ctrl+r searches everything you've asked on any PR, and
 Emacs's keys move around and edit: ctrl+a/e, ctrl+b/f, alt+b/f, alt+</alt+>,
 ctrl+k/u/w and alt+d kill, ctrl+y yanks, ctrl+_ undoes. The comment editor is
@@ -32,8 +33,8 @@ from purr.models import PRRef
 from purr.tui.editing import EmacsArea
 from purr.tui.switcher import short_name
 
-NEWLINE_KEYS = ("ctrl+j", "shift+enter", "alt+enter")
-PLACEHOLDER = "Ask the agent about this PR…  (/ commands, ctrl+j: new line)"
+NEWLINE_KEYS = ("shift+enter", "ctrl+j")
+PLACEHOLDER = "Ask the agent about this PR…  (/ commands · shift+enter or ctrl+j: new line)"
 
 
 class Completer(Protocol):
@@ -56,9 +57,9 @@ class PromptArea(EmacsArea):
 
     # Its own; Emacs's keys come with EmacsArea (ctrl+p/n are its history here).
     BINDINGS = [
-        # What the footer shows while you type (enter and ctrl+j come through _on_key).
+        # What the footer shows while you type (enter and new lines come through _on_key).
         Binding("enter", "send", "Send"),
-        Binding("ctrl+j", "newline", "New line"),
+        Binding("shift+enter", "newline", "New line", key_display="⇧enter"),
         Binding("up,ctrl+p", "older", "History"),
         Binding("down,ctrl+n", "newer", "Newer", show=False),
     ]

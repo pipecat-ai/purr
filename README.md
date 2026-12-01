@@ -146,7 +146,7 @@ The mouse works too: scroll anything, and click a line in the diff (`shift`+clic
 | Key | Does |
 |---|---|
 | `enter` | Send |
-| `ctrl+j` | New line |
+| `shift+enter` | New line. If your terminal sends it as `enter` (tmux does, unless set up for it), use `ctrl+j`. |
 | `tab` | Take the suggested question |
 | `↑` / `↓` | What you asked before on this PR |
 | `ctrl+r` | Search what you asked on any PR |
