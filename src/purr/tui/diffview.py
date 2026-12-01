@@ -496,7 +496,8 @@ def _changed(row: Row) -> Style:
 
 
 class CommentScreen(ModalScreen[str | None]):
-    """Write a comment on a line: enter saves, ctrl+j starts a new line, esc cancels."""
+    """Write a comment on a line: enter saves, shift+enter (or ctrl+j) starts a new line,
+    esc cancels."""
 
     DEFAULT_CSS = """
     CommentScreen { align: center middle; }
@@ -515,8 +516,8 @@ class CommentScreen(ModalScreen[str | None]):
             yield Label(self._heading, classes="hint")
             yield PromptArea(id="comment-body")
             yield Label(
-                "enter saves · ctrl+j new line · esc cancels · Emacs keys: ctrl+a/e/b/f, alt+b/f, "
-                "ctrl+k/y…",
+                "enter saves · shift+enter or ctrl+j new line · esc cancels · Emacs keys: "
+                "ctrl+a/e/b/f, alt+b/f, ctrl+k/y…",
                 classes="hint",
             )
 
