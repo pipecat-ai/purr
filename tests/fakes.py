@@ -139,6 +139,9 @@ class FakeRepos:
     async def guidelines(self, repo):
         return getattr(self, "repo_guidelines", "")
 
+    async def fetch_bases(self, pr):
+        self.fetched = [*getattr(self, "fetched", []), pr.ref]
+
     async def compare_with_base(self, pr, others):
         """From ``compared`` (a BaseCompared); GitError if it's not set: git can't tell."""
         from purr.git import GitError

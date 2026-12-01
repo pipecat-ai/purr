@@ -22,7 +22,6 @@ import os
 import re
 import shutil
 import tarfile
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,8 +131,6 @@ _UNFINISHED = (
     ("CHERRY_PICK_HEAD", ("cherry-pick", "--abort")),
     ("REVERT_HEAD", ("revert", "--abort")),
 )
-# How often bases are refetched when no PR moved (where a PR branched off rarely changes).
-BASE_REFRESH = 600
 GUIDELINE_FILES = ("CLAUDE.md", "AGENTS.md")
 _IMPORT = re.compile(r"^@(\S+)\s*$", re.MULTILINE)
 _GUIDELINES_LIMIT = 30_000
@@ -243,7 +240,6 @@ class GitRepos:
         self._root = root
         self._clone_command = clone_command
         self._locks: dict[str, asyncio.Lock] = {}
-        self._bases_fetched: dict[str, float] = {}  # repo -> time.monotonic()
         self._files: dict[tuple[PRRef, str], frozenset[str]] = {}  # open PRs', by head
 
     def clone_path(self, repo: str) -> Path:
@@ -272,7 +268,7 @@ class GitRepos:
         async with self._lock(ref.repo):
             clone = await self._clone(ref.repo)
             # The PR's head, and the default branch (where trusted guidelines
-            # live): usually here already, from the last sync.
+            # live): here already, from the last sync, unless the PR moved since.
             if not await self._synced(clone, ref, head_sha):
                 await self._git(
                     clone, "fetch", "--quiet", "origin", _pr_refspec(ref.number), _BASE_REFSPEC
@@ -351,14 +347,10 @@ class GitRepos:
         await self._git(path, "update-ref", _PUT_ON, head_sha)
 
     async def _synced(self, clone: Path, ref: PRRef, head_sha: str) -> bool:
-        """Whether the clone has the PR at ``head_sha`` and a recent default branch."""
-        if not self._bases_fresh(ref.repo):
+        """Whether the clone has the PR at ``head_sha``, and the default branch."""
+        if (await self._pr_heads(clone)).get(ref.number) != head_sha:
             return False
-        return (await self._pr_heads(clone)).get(ref.number) == head_sha
-
-    def _bases_fresh(self, repo: str) -> bool:
-        """Whether the repo's default branch and PR bases were fetched recently enough."""
-        return time.monotonic() - self._bases_fetched.get(repo, -BASE_REFRESH) < BASE_REFRESH
+        return await self._has_ref(clone, BASE_REF)
 
     def worktrees(self) -> list[PRRef]:
         """The PRs that have a worktree on disk."""
@@ -463,6 +455,12 @@ class GitRepos:
         commits = (line.partition(" ") for line in log.splitlines())
         return [(sha, subject) for sha, _, subject in commits]
 
+    async def fetch_bases(self, pr: PR) -> None:
+        """The branch the PR merges into, and the default branch, fetched now: for a review,
+        before it reads the repo's skills from the default branch (see plugin). Raises
+        GitError if that fails and the clone has neither yet."""
+        await self._fetch_base_now(pr.repo, pr.base)
+
     async def _fetch_base(self, repo: str, base: str) -> str:
         """The branch a PR merges into (``base``, or the default one), fetched now: its ref.
         If that fails, the one fetched last."""
@@ -470,12 +468,13 @@ class GitRepos:
 
     async def _fetch_base_now(self, repo: str, base: str) -> tuple[str, bool]:
         """The branch a PR merges into, fetched now: its ref, and whether the fetch worked
-        (if not, it's the one fetched last; with none, it raises)."""
-        ref, spec = _base_ref(base), _base_refspec(base)
+        (if not, it's the one fetched last; with none, it raises). The default branch comes
+        with it, for the guidelines a review reads next (see guidelines)."""
+        ref, specs = _base_ref(base), dict.fromkeys((_base_refspec(base), _BASE_REFSPEC))
         clone = self.clone_path(repo)
         async with self._lock(repo):
             try:
-                await self._git(clone, "fetch", "--quiet", "--no-tags", "origin", spec)
+                await self._git(clone, "fetch", "--quiet", "--no-tags", "origin", *specs)
             except GitError as e:
                 if not await self._has_ref(clone, ref):
                     raise
@@ -553,19 +552,25 @@ class GitRepos:
             have = await self._pr_heads(clone)
             moved = [pr for pr in prs if have.get(pr.number) != pr.head_sha]
             gone = set(have) - {pr.number for pr in prs}
-            if not moved and not gone and self._bases_fresh(repo):
-                return  # nothing new: no network
             bases = sorted({pr.base for pr in prs if pr.base})
+            if not moved and not gone and await self._has_bases(clone, bases):
+                return  # nothing new: no network
             specs = [_BASE_REFSPEC, *map(_base_refspec, bases)]
             specs += [_pr_refspec(pr.number) for pr in moved]
             await self._fetch(clone, specs)
-            self._bases_fetched[repo] = time.monotonic()
             # Makes finding where each PR branched off cheap (ms instead of 50).
             await self._git(clone, "commit-graph", "write", "--reachable", "--no-progress")
             await self._fetch_blobs(clone, moved)
             if gone:
                 deletes = "".join(f"delete {PR_REFS}/{number}\n" for number in sorted(gone))
                 await self._git(clone, "update-ref", "--stdin", stdin=deletes)
+
+    async def _has_bases(self, clone: Path, bases: list[str]) -> bool:
+        """Whether the clone has the default branch and each of ``bases``. A base that moved
+        on needn't be fetched for a diff, which is from where the PR branched off; a review
+        fetches its own (see compare_with_base). One a PR moved onto is new, though."""
+        listing = await self._git(clone, "for-each-ref", "--format=%(refname)", BASE_REF, BASE_REFS)
+        return {BASE_REF, *map(_base_ref, bases)} <= set(listing.split())
 
     async def _pr_heads(self, clone: Path) -> dict[int, str]:
         listing = await self._git(
