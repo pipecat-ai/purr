@@ -297,7 +297,7 @@ def test_a_stopped_background_task_isnt_a_failure():
         return text.plain.split(" background ")[0].strip(), str(text.style)
 
     assert shown("completed") == ("✓", "dim green")
-    assert shown("stopped") == ("◼", "dim")  # the agent stopped what it no longer needed
+    assert shown("stopped") == ("■", "dim")  # the agent stopped what it no longer needed
     assert shown("failed") == ("✗", "dim red")
 
 

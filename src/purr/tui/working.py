@@ -14,8 +14,9 @@ from textual.widgets import Static
 
 from purr.tui.theme import palette
 
-# A star that grows and shrinks.
-FRAMES = "·✢✳✶✻✽✻✶✳✢"
+# A star that grows and shrinks. Not ✳, which terminals without it in their font draw
+# as an emoji (Ghostty).
+FRAMES = "·✢*✶✻✽✻✶*✢"
 # What the agent is up to, as far as the cat is concerned. One per stretch of
 # work, changing every so often on long ones.
 VERBS = [

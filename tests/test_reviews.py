@@ -688,7 +688,7 @@ def test_a_no_with_what_to_do_instead_reaches_the_agent_and_the_transcript():
     shown = console.export_text()
     assert "⎿ Not allowed: you wrote instead" in shown and "> Only bus tests" in shown
     console.print(render_entry({"kind": "set_aside", "text": "Approve"}))
-    assert "◼ Proposal set aside: Approve" in console.export_text()
+    assert "■ Proposal set aside: Approve" in console.export_text()
 
 
 async def test_new_commits_get_a_rereview_in_the_same_session(make):

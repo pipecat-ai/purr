@@ -18,8 +18,8 @@ _SEVERITY_STYLE = {"issue": "bold red", "suggestion": "yellow", "nit": "dim"}
 _TASK_EVENTS = {
     "started": ("◷", "started", "dim"),
     "completed": ("✓", "done", "dim green"),
-    "stopped": ("◼", "stopped", "dim"),
-    "killed": ("◼", "stopped", "dim"),
+    "stopped": ("■", "stopped", "dim"),
+    "killed": ("■", "stopped", "dim"),
 }
 # Absolute paths into a PR's worktree read better relative to it.
 _WORKTREE_PREFIX = re.compile(r"\S*/worktrees/[^/\s]+/[^/\s]+/\d+/")
@@ -157,7 +157,7 @@ def _you_wrote(text: str) -> Text:
 
 def _render_set_aside(entry: dict, options: _RenderOptions) -> RenderableType:
     """A proposal you wrote instead of approving."""
-    return Text(f"  ◼ Proposal set aside: {short(entry.get('text', ''))}", style="dim")
+    return Text(f"  ■ Proposal set aside: {short(entry.get('text', ''))}", style="dim")
 
 
 def _render_news(entry: dict, options: _RenderOptions) -> RenderableType:
@@ -247,7 +247,7 @@ def _render_error(entry: dict, options: _RenderOptions) -> RenderableType:
 
 def _render_stopped(entry: dict, options: _RenderOptions) -> RenderableType:
     """You stopped the agent (esc)."""
-    return Text("◼ Stopped", style="bold yellow")
+    return Text("■ Stopped", style="bold yellow")
 
 
 def _render_task(entry: dict, options: _RenderOptions) -> RenderableType:
