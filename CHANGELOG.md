@@ -7,6 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- The diff (`d`) marks what the agent changed and you haven't pushed: its lines
+  are on blue, with a bar beside them, and each file says how many. The PR's own
+  lines stay green and red. `u` shows only the agent's changes, and `u` again
+  all of the diff.
+  (PR [#64](https://github.com/pipecat-ai/purr/pull/64))
+
+- In the diff, a line of the PR's that the agent changed shows above the agent's
+  version, as a removed line, so the change reads like a suggestion on
+  GitHub. Before this, the PR's line didn't show at all. If the agent undoes one
+  of the PR's changes, that shows too.
+  (PR [#65](https://github.com/pipecat-ai/purr/pull/65))
+
+- The agent now sees the whole conversation on a PR: comments on it and the text
+  of reviews, not only the review threads. When anyone says something new on
+  GitHub, Purr passes it on to the agent: with the next thing you write, with a
+  re-review, or while it works, at its next step. The PR's pane says when it
+  does.
+  (PR [#66](https://github.com/pipecat-ai/purr/pull/66))
+
+- Each review and re-review starts from the PR's base as it is now, fetched
+  first, so a merge from a minute ago counts. The agent is told what landed
+  since the PR branched (and what of it changes the PR's files), whether the PR
+  still merges, and which other open PRs change the same files. It's asked to
+  say first if the work is done already or being done in another PR. The PR's
+  pane shows the same in a line.
+  (PR [#68](https://github.com/pipecat-ai/purr/pull/68))
+
+- When a PR you're merging has conflicts with its base, the merge box offers
+  `a` to have the agent rebase it, instead of `m` to check again. The agent
+  asks in the PR's conversation if a conflict isn't clear, and proposes the
+  push for you to approve. Then you approve the rebased PR and merge it.
+  (PR [#72](https://github.com/pipecat-ai/purr/pull/72))
+
+- You can approve and merge a PR without a review, so no tokens go on reviewing
+  a simple change you read yourself. On a PR that wasn't reviewed, `a` approves
+  it as it is, and it goes to *To merge*. In the merge box, `a` approves a PR
+  you haven't approved yet, then `m` merges it.
+  (PR [#73](https://github.com/pipecat-ai/purr/pull/73))
+
+### Changed
+
+- When you ask the agent to change a PR, it commits the change on your machine
+  and proposes a push right away, without waiting for you to ask for
+  one. Nothing goes to GitHub until you press `a`. `x` now drops the agent's
+  commits instead of only dismissing the push. Purr keeps them under
+  `refs/purr/dropped/` in its clone, and tells the agent the next time you write
+  to it.
+  (PR [#64](https://github.com/pipecat-ai/purr/pull/64))
+
+- `c` comments on the PR's own lines even when the agent has commits you haven't
+  pushed.  The comment goes where GitHub has the line now. Only the agent's
+  lines, which GitHub doesn't have yet, can't take a comment.
+  (PR [#65](https://github.com/pipecat-ai/purr/pull/65))
+
+- Merges from Purr use your git email for the repo: its own `user.email`, or
+  else your global one. Before, GitHub used your account's primary email, which
+  may not be the one you work with. The merge box shows the email before you
+  merge (`Merge #12 into main as you@work.com?`).
+  (PR [#67](https://github.com/pipecat-ai/purr/pull/67))
+
+- `esc` on the diff closes it, back to the PR list and the PR's pane, as `d`
+  does. Before, it first put the PR's pane next to the diff (`z` still
+  does). The focus goes back to where you pressed `d`: the list, or the PR's
+  pane.
+  (PR [#69](https://github.com/pipecat-ai/purr/pull/69))
+
+### Fixed
+
+- The agent's proposal to post a review could be blocked by Claude Code's auto
+  mode ("Permission for this action was denied by the Claude Code auto mode
+  classifier"), leaving nothing to approve. Purr's own tools are now always
+  allowed. They only record what the agent proposes, and nothing is posted until
+  you approve it.
+  (PR [#63](https://github.com/pipecat-ai/purr/pull/63))
+
+- When you ask the agent something while it proposes a review, it answers you
+  first. If it still proposes the same, it says so in a line, and the PR's pane
+  shows that proposal as a line, not in full again.
+  (PR [#71](https://github.com/pipecat-ai/purr/pull/71))
+
 ## [0.4.0] - 2026-11-26
 
 ### Added
