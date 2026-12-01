@@ -491,6 +491,26 @@ async def test_merging_is_your_final_decision(approved):
         await request(client, CheckMerge(pr=REF), timeout=5)
 
 
+async def test_approving_without_a_review(approved):
+    """A PR you read yourself, not reviewed here: approving it needs no review. The merge
+    box offers it (a) when your approval is what's missing, and nothing's proposed to
+    decide first; approved, it's done, to merge."""
+    store, github, writer, client, approval = approved
+    assert not (await request(client, CheckMerge(pr=REF), timeout=5)).approve  # proposed
+    await request(client, DismissAction(action_id=approval.id), timeout=5)
+    assert (await store.get_pr(REF)).state == PRState.NOT_REVIEWED
+    readiness = await request(client, CheckMerge(pr=REF), timeout=5)
+    assert readiness.blockers == ["You haven't approved it"] and readiness.approve
+    await request(client, ApprovePR(pr=REF), timeout=5)
+    assert writer.reviews[-1]["event"] == "APPROVE" and writer.reviews[-1]["commit_id"] == "abc"
+    assert (await store.get_pr(REF)).state == PRState.DONE
+    readiness = await request(client, CheckMerge(pr=REF), timeout=5)
+    assert readiness.blockers == [] and not readiness.approve
+    # GitHub has commits Purr hasn't seen: an approval would be of what you haven't read.
+    github.merge_checks[REF] = replace(READY, head_sha="def")
+    assert not (await request(client, CheckMerge(pr=REF), timeout=5)).approve
+
+
 async def test_conflicts_offer_the_agents_rebase(approved):
     """Conflicts with its base: a has the agent rebase it, if its branch takes your pushes
     and there's a conversation with the agent to ask in."""

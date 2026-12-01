@@ -1860,6 +1860,54 @@ async def test_a_rebases_a_pr_with_conflicts(tmp_path):
         await until(pilot, lambda: "[a] request changes" in decision(app))  # proposed again
 
 
+async def test_approving_and_merging_without_a_review(tmp_path):
+    """A simple PR: a approves it, no review needed, and m merges. Or m first: the merge
+    box says you haven't approved it, and a does."""
+    from purr.models import MergeCheck, PRRef
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [
+        remote(7, title="Fix a typo", head_sha="abc"),
+        remote(8, title="Bump a pin", head_sha="def"),
+    ]
+    typo, pin = PRRef("pipecat-ai/pipecat", 7), PRRef("pipecat-ai/pipecat", 8)
+    for ref, head in ((typo, "abc"), (pin, "def")):
+        github.merge_checks[ref] = MergeCheck(
+            head_sha=head, base="main", method="squash", mergeable="MERGEABLE", merge_state="CLEAN"
+        )
+    writer = app.purr._writer
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: len(pr_ids(app)) == 2)
+        repo = app.main.repo
+        repo.select(str(typo), repo=typo.repo)
+        await until(pilot, lambda: repo.session.pr is not None and repo.session.pr.ref == typo)
+        await until(pilot, lambda: "Not reviewed, and no verdict yet." in decision(app))
+        assert "[a] approve PR" in decision(app) and repo.a_does() == "Approve PR"
+        await pilot.press("a")
+        await until(pilot, lambda: "You approved it." in decision(app))
+        assert writer.reviews[-1]["event"] == "APPROVE" and writer.reviews[-1]["commit_id"] == "abc"
+        rows = lambda: option_texts_of(repo)  # noqa: E731
+        await until(pilot, lambda: any("TO MERGE (1)" in row for row in rows()))
+        await pilot.press("m")
+        await until(pilot, lambda: "Squash and merge #7 into main?" in decision(app))
+        await pilot.press("m")
+        await until(pilot, lambda: writer.merges == [(typo, "squash", "abc", "")])
+
+        repo.select(str(pin), repo=pin.repo)
+        await until(pilot, lambda: repo.session.pr is not None and repo.session.pr.ref == pin)
+        await pilot.press("m")
+        await until(pilot, lambda: "Can't merge #8 yet:" in decision(app))
+        assert "✗ You haven't approved it" in decision(app) and "[a] approve it" in decision(app)
+        await pilot.press("a")
+        await until(pilot, lambda: "Squash and merge #8 into main?" in decision(app))
+        await pilot.press("m")
+        await until(pilot, lambda: (pin, "squash", "def", "") in writer.merges)
+        assert app.purr.agent.runs == []  # no review, no tokens
+
+
 async def test_requests_for_your_review_and_replies_to_you(tmp_path):
     from purr.models import PRRef, PRState, Reply
 

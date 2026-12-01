@@ -46,7 +46,8 @@ def render_merge(pr: PR, readiness: MergeReadiness, now: datetime | None = None)
 
 
 def _blocked(pr: PR, readiness: MergeReadiness) -> Text:
-    """What stops the merge. With conflicts, a has the agent rebase it, if it can; else m
+    """What stops the merge. With conflicts, a has the agent rebase it, if it can; else,
+    if you haven't approved it, a does (reviewed or not), then it's checked again; else m
     checks again, once the author's dealt with it."""
     text = Text(f"Can't merge #{pr.number} yet:", style="bold")
     for blocker in readiness.blockers:
@@ -56,6 +57,9 @@ def _blocked(pr: PR, readiness: MergeReadiness) -> Text:
     if readiness.rebase:
         text.append("\n[a] rebase it", style="bold").append("   [x] close", style="dim")
         text.append("   the agent rebases it, and you see the push first", style="dim")
+    elif readiness.approve:
+        text.append("\n[a] approve it", style="bold").append("   [x] close", style="dim")
+        text.append("   as it is, then m merges", style="dim")
     else:
         text.append("\n[m] check again", style="bold").append("   [x] close", style="dim")
     return text
@@ -94,6 +98,12 @@ def can_run_ci(merge: MergeReadiness | None) -> bool:
 def can_rebase(merge: MergeReadiness | None) -> bool:
     """The merge box offers to have the agent rebase the PR (a): see MergeReadiness.rebase."""
     return bool(merge and merge.rebase)
+
+
+def can_approve(merge: MergeReadiness | None) -> bool:
+    """The merge box offers to approve the PR (a), when your approval is missing and it
+    doesn't offer a rebase first: see MergeReadiness.approve."""
+    return bool(merge and merge.approve and not merge.rebase)
 
 
 def _spinner() -> str:
