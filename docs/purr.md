@@ -430,7 +430,7 @@ Two-pane, lazygit-style layout. Inside a repo, PRs show as `#2841`; everywhere e
 │ ✓ DONE (1)                                             │ 3 files changed  d full diff                     │
 │ ✓ #2833   Frame cleanup       you        erin       6d │ src/pipecat/bus/bus.py                +380 −12   │
 │                                                        │ …                                                │
-│ ◌ OTHERS REVIEWING (1)                                 │ ⏺ Clean refactor, tests pass. Concerns:          │
+│ ◌ OTHERS REVIEWING (1)                                 │ ● Clean refactor, tests pass. Concerns:          │
 │ ◌ #2790   Krisp filter        grace      frank      2w │   1. Race in bus.subscribe() on shutdown         │
 │                                                        │                                                  │
 │ ○ NOT REVIEWED (2)                                     │ ┌──────────────────────────────────────────────┐ │

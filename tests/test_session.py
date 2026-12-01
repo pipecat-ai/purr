@@ -58,12 +58,12 @@ def test_a_proposal_made_again_unchanged_is_a_line():
         return console.export_text().strip()
 
     reworded = {**proposal, "description": "Still a comment with 1 note"}
-    assert shown(reworded) == "⏺ Proposed again, unchanged: Still a comment with 1 note"
+    assert shown(reworded) == "● Proposed again, unchanged: Still a comment with 1 note"
     assert "bus.py:42  Race here" in shown(proposal, before=None)
     changed = {**proposal, "comments": [{"path": "bus.py", "line": 43, "body": "Race here"}]}
     assert "bus.py:43  Race here" in shown(changed)
     push = {"kind": "push", "description": "Push 1 commit"}
-    assert shown(push, before=push).startswith("⏺ Proposed: Push 1 commit")
+    assert shown(push, before=push).startswith("● Proposed: Push 1 commit")
 
 
 def test_paths_in_tool_calls_are_relative_to_the_worktree():
