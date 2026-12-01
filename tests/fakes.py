@@ -139,6 +139,15 @@ class FakeRepos:
     async def guidelines(self, repo):
         return getattr(self, "repo_guidelines", "")
 
+    async def compare_with_base(self, pr, others):
+        """From ``compared`` (a BaseCompared); GitError if it's not set: git can't tell."""
+        from purr.git import GitError
+
+        self.compared_with = [*getattr(self, "compared_with", []), (pr.ref, len(others))]
+        if (compared := getattr(self, "compared", None)) is None:
+            raise GitError("not compared")
+        return compared
+
     async def email(self, repo):
         """From ``emails``: repo -> your email to git there."""
         return getattr(self, "emails", {}).get(repo, "")

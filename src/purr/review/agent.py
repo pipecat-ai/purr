@@ -44,6 +44,7 @@ from claude_agent_sdk.types import (
 )
 
 from purr.claude import log_stderr
+from purr.git import BaseCompared, Overlap
 from purr.models import PR, ActionKind, Finding, Quote, Remark, Reply, ReviewPlan, Severity
 from purr.review.instructions import ReviewInstructions
 from purr.review.plan import plan_section
@@ -185,10 +186,80 @@ def quote_note(quote: Quote) -> str:
     )
 
 
+# How much of the base's news a review's note lists: commits, other PRs, files of each.
+LANDED_MAX, OVERLAPS_MAX, FILES_MAX = 15, 10, 5
+
+
+def base_summary(compared: BaseCompared) -> str:
+    """The PR against its base now, in a line, for the note and the PR's pane:
+    ``Compared with main, fetched just now: 12 commits since it branched, 2 in its files ·
+    merges cleanly · #6901 changes the same files``."""
+    name = compared.base or "the default branch"
+    when = "fetched just now" if compared.fetched else "as fetched last (fetching it failed)"
+    n, landed = compared.behind, len(compared.landed) or "none"
+    since = f"{n} commit{'s' if n != 1 else ''} since it branched, {landed} in its files"
+    parts = [since if n else "nothing new since it branched", _merges(compared.conflicts)]
+    if overlaps := compared.overlaps:
+        numbers = _some([f"#{o.number}" for o in overlaps], 3)
+        parts.append(f"{numbers} change{'s' if len(overlaps) == 1 else ''} the same files")
+    return f"Compared with {name}, {when}: {' · '.join(parts)}"
+
+
+def _merges(conflicts: tuple[str, ...] | None) -> str:
+    if conflicts is None:
+        return "couldn't tell if it merges"
+    return f"conflicts in {_some(conflicts, 3)}" if conflicts else "merges cleanly"
+
+
+def _some(items: Sequence[str], most: int) -> str:
+    """The first ``most`` of ``items``, and … if there are more."""
+    return ", ".join(items[:most]) + (" …" if len(items) > most else "")
+
+
+def base_note(compared: BaseCompared) -> str:
+    """For the agent, ahead of a review: what landed on the PR's base since it branched,
+    whether it still merges, and the open PRs that change its files, for it to check
+    whether the PR's work is done already, or being done elsewhere."""
+    at, branched = compared.ref, compared.branched[:12]
+    lines = [base_summary(compared), f"It branched off at {branched}; the base is at {at} here."]
+    if compared.landed:
+        lines.append("Commits on the base since, that change the PR's files (newest first):")
+        lines += [f"- {sha} {title}" for sha, title in compared.landed[:LANDED_MAX]]
+    if compared.conflicts:
+        lines.append(f"Files that conflict with the base: {', '.join(compared.conflicts)}")
+    if compared.overlaps:
+        lines.append("Other open PRs that change the same files (each at refs/purr/pull/<number>):")
+        lines += [_overlap(o) for o in compared.overlaps[:OVERLAPS_MAX]]
+    lines.append(
+        "Before the PR's own code, check whether the base already does what it does, or "
+        "changed what it builds on, and whether one of those PRs does the same. Look with "
+        f"git: `git diff {branched} {at} -- <path>`, `git show {at}:<path>`, "
+        f"`git diff {at}...refs/purr/pull/<number>`. Work that's already done, or being "
+        "done in another PR, is the first thing to say in the review; a conflict is worth "
+        "saying too. If there's nothing like that, don't mention it."
+    )
+    text = "\n".join(lines).replace("purr-note>", "purr-note]")  # can't end the note early
+    return f"<purr-note>{text}</purr-note>\n\n"
+
+
+def _overlap(overlap: Overlap) -> str:
+    files = _some(overlap.files, FILES_MAX)
+    return f'- #{overlap.number} "{overlap.title}" by {overlap.author}: {files}'
+
+
 # Purr's notes ahead of a message of yours (the transcript leaves them out).
 _NOTE = re.compile(r"\A(?:\s*<purr-note>.*?</purr-note>)+\s*", re.DOTALL)
 _SET_ASIDE = re.compile(r"<purr-note>The user wrote instead of approving.*?</purr-note>", re.DOTALL)
 _NEWS = re.compile(r"<purr-note>New on GitHub since you last looked \(from (.*?)\):")
+_BASE = re.compile(r"<purr-note>(Compared with .*)")
+
+
+def base_in(message: str) -> list[dict]:
+    """The transcript's entry for a review's comparison with its base (its note's first
+    line), if the message has one."""
+    notes = _NOTE.match(message)
+    compared = _BASE.search(notes.group(0)) if notes else None
+    return [{"kind": "base", "text": compared.group(1)}] if compared else []
 
 
 def news_in(message: str) -> list[dict]:
@@ -554,7 +625,8 @@ def _as_entries(message: str) -> list[dict]:
     (if anything: what's new on GitHub goes alone, while it works)."""
     set_aside = [{"kind": "set_aside", "text": text} for text in set_aside_in(message)]
     typed = _as_typed(message)
-    return [*set_aside, *news_in(message), *([{"kind": "user", "text": typed}] if typed else [])]
+    user = [{"kind": "user", "text": typed}] if typed else []
+    return [*set_aside, *base_in(message), *news_in(message), *user]
 
 
 def _history_entries(item: Any) -> list[dict]:

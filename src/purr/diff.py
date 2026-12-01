@@ -76,8 +76,13 @@ class File:
 
     @property
     def generated(self) -> bool:
-        name = self.path.rpartition("/")[2]
-        return any(fnmatch(name, pattern) for pattern in GENERATED)
+        return generated(self.path)
+
+
+def generated(path: str) -> bool:
+    """Whether the file is generated (a lock file, say): see GENERATED."""
+    name = path.rpartition("/")[2]
+    return any(fnmatch(name, pattern) for pattern in GENERATED)
 
 
 @dataclass(frozen=True)

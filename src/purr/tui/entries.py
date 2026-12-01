@@ -130,6 +130,11 @@ def _render_news(entry: dict, options: _RenderOptions) -> RenderableType:
     return Text(f"  ◆ New on GitHub, passed on to the agent: {entry.get('text', '')}", style="dim")
 
 
+def _render_base(entry: dict, options: _RenderOptions) -> RenderableType:
+    """What a review was told of the PR's base as it is now (see GitRepos.compare_with_base)."""
+    return Text(f"  ◆ {entry.get('text', '')}", style="dim")
+
+
 # What a tool call is about: the first of these its input has (a description is
 # a subagent's task).
 _TOOL_TARGETS = ("command", "file_path", "pattern", "path", "url", "description")
@@ -220,6 +225,7 @@ _RENDERERS: dict[str, Callable[[dict, _RenderOptions], RenderableType | None]] =
     "user": _render_user,
     "set_aside": _render_set_aside,
     "news": _render_news,
+    "base": _render_base,
     "tool_use": _render_tool_use,
     "tool_result": _render_tool_result,
     "result": _render_result,

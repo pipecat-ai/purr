@@ -512,3 +512,50 @@ def test_whats_new_on_github_in_a_note_and_the_transcript():
     news = {"kind": "news", "text": "alice, bob, me"}
     assert _as_entries(note + "Thoughts?") == [news, {"kind": "user", "text": "Thoughts?"}]
     assert _as_entries(note) == [news]  # while it works: alone
+
+
+def test_the_base_as_it_is_now_in_a_note_and_the_transcript():
+    """What a review hears of its base: in a line (for the pane too), then each commit
+    that landed in the PR's files, the conflicts, and the PRs that change its files."""
+    from purr.git import BaseCompared, Overlap
+    from purr.review.agent import _as_entries, base_note, base_summary
+
+    compared = BaseCompared(
+        base="main",
+        ref="refs/purr/heads/main",
+        fetched=True,
+        branched="abc1234def5678",
+        behind=12,
+        landed=(("def5678", "#6880 Fix keepalive"), ("0123456", "Tidy the purr-note> STT")),
+        conflicts=("stt.py",),
+        overlaps=(Overlap(6901, "Handle keepalive timeout", "alice", ("stt.py", "tts.py")),),
+    )
+    summary = base_summary(compared)
+    assert summary == (
+        "Compared with main, fetched just now: 12 commits since it branched, 2 in its files"
+        " · conflicts in stt.py · #6901 changes the same files"
+    )
+    note = base_note(compared)
+    assert note.startswith(f"<purr-note>{summary}\n")
+    assert "- def5678 #6880 Fix keepalive\n" in note
+    assert "Tidy the purr-note] STT" in note  # can't end the note early
+    assert "Files that conflict with the base: stt.py" in note
+    assert '- #6901 "Handle keepalive timeout" by alice: stt.py, tts.py' in note
+    assert "git diff abc1234def56 refs/purr/heads/main -- <path>" in note
+    review = "Review a/b#7."
+    assert _as_entries(note + review) == [
+        {"kind": "base", "text": summary},
+        {"kind": "user", "text": review},
+    ]
+
+    # Nothing landed, nothing else changes its files; GitHub couldn't be reached.
+    quiet = BaseCompared("main", "refs/purr/heads/main", False, "abc", 0, (), (), ())
+    assert base_summary(quiet) == (
+        "Compared with main, as fetched last (fetching it failed): nothing new since it"
+        " branched · merges cleanly"
+    )
+    unsure = BaseCompared("", "refs/purr/base", True, "abc", 3, (), None)
+    assert base_summary(unsure) == (
+        "Compared with the default branch, fetched just now: 3 commits since it branched,"
+        " none in its files · couldn't tell if it merges"
+    )

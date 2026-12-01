@@ -23,13 +23,13 @@ import re
 import shutil
 import tarfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
 
-from purr.diff import unquoted
+from purr.diff import generated, unquoted
 from purr.models import PR, FileChange, PRRef
 
 
@@ -65,11 +65,50 @@ class Unpushed:
     replaces: int = 0
 
 
+@dataclass(frozen=True)
+class Overlap:
+    """Another open PR that changes some of the same files."""
+
+    number: int
+    title: str
+    author: str
+    files: tuple[str, ...]  # those it shares
+
+
+@dataclass(frozen=True)
+class BaseCompared:
+    """A PR against the branch it merges into, as that is now, for its review: has
+    something landed there that does what the PR does, or changed what it builds on?
+
+    Attributes:
+        base: The branch's name ("" if Purr doesn't know it yet: the default one).
+        ref: Where Purr keeps it in the clone (``refs/purr/heads/<base>``).
+        fetched: Fetched just now; False if that failed (it's as Purr last fetched it).
+        branched: Where the PR branched off it (the merge base).
+        behind: How many commits landed on it since (a merged PR is one).
+        landed: Those that change the PR's files, ``(sha, title)``, newest first.
+        conflicts: The files that conflict merging the PR into it; None if git can't tell.
+        overlaps: The other open PRs that change some of the PR's files, most shared first.
+
+    Generated files (lock files) count only as conflicts: in many PRs, they'd say nothing.
+    """
+
+    base: str
+    ref: str
+    fetched: bool
+    branched: str
+    behind: int
+    landed: tuple[tuple[str, str], ...]
+    conflicts: tuple[str, ...] | None
+    overlaps: tuple[Overlap, ...] = ()
+
+
 # The repo's default branch, as of the last checkout or sync.
 BASE_REF = "refs/purr/base"
 PR_REFS = "refs/purr/pull"  # refs/purr/pull/<number>: each open PR's head
 BASE_REFS = "refs/purr/heads"  # refs/purr/heads/<branch>: the branches PRs merge into
 _BASE_REFSPEC = f"+HEAD:{BASE_REF}"
+_MERGED_PR = re.compile(r"^Merge pull request #(\d+) ")  # GitHub's merge commits
 # In each worktree, its own: the PR's head Purr last put it on (or found it built on).
 _PUT_ON = "refs/worktree/purr/head"
 # Commits you dropped (x on a push): refs/purr/dropped/<number>/<sha>, kept in the clone;
@@ -78,6 +117,7 @@ DROPPED_REFS = "refs/purr/dropped"
 _DROPPED = "refs/worktree/purr/dropped"
 # Fail fast on a missing object instead of fetching it on its own (blobless clones).
 _NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
+_LITERAL = {"GIT_LITERAL_PATHSPECS": "1"}  # paths as they are, never patterns
 # A diff as GitHub (and gh pr diff) shows it.
 _DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
 # Which lines changed, and where the others went: a diff with no context.
@@ -204,6 +244,7 @@ class GitRepos:
         self._clone_command = clone_command
         self._locks: dict[str, asyncio.Lock] = {}
         self._bases_fetched: dict[str, float] = {}  # repo -> time.monotonic()
+        self._files: dict[tuple[PRRef, str], frozenset[str]] = {}  # open PRs', by head
 
     def clone_path(self, repo: str) -> Path:
         return self._root / "repos" / f"{repo}.git"
@@ -425,6 +466,11 @@ class GitRepos:
     async def _fetch_base(self, repo: str, base: str) -> str:
         """The branch a PR merges into (``base``, or the default one), fetched now: its ref.
         If that fails, the one fetched last."""
+        return (await self._fetch_base_now(repo, base))[0]
+
+    async def _fetch_base_now(self, repo: str, base: str) -> tuple[str, bool]:
+        """The branch a PR merges into, fetched now: its ref, and whether the fetch worked
+        (if not, it's the one fetched last; with none, it raises)."""
         ref, spec = _base_ref(base), _base_refspec(base)
         clone = self.clone_path(repo)
         async with self._lock(repo):
@@ -434,7 +480,8 @@ class GitRepos:
                 if not await self._has_ref(clone, ref):
                     raise
                 logger.warning(f"Couldn't fetch {repo}'s {base or 'default branch'}: {e}")
-        return ref
+                return ref, False
+        return ref, True
 
     async def drop(self, ref: PRRef, onto: str) -> str | None:
         """Put the PR's worktree back on ``onto`` (the PR's head), dropping what the agent
@@ -646,6 +693,91 @@ class GitRepos:
             return None
         return [_file_change(line) for line in stat.splitlines() if line.count("\t") >= 2]
 
+    async def compare_with_base(self, pr: PR, others: Sequence[PR]) -> BaseCompared:
+        """The PR (checked out) against its base as it is now, fetched first: see
+        BaseCompared. ``others`` are the repo's open PRs, for those that change the same
+        files (from the clone, as synced). Raises GitError if git can't tell."""
+        ref, fetched = await self._fetch_base_now(pr.repo, pr.base)
+        clone, head = self.clone_path(pr.repo), pr.head_sha
+        branched = (await self._git(clone, "merge-base", ref, head)).strip()
+        changes = await self._git(clone, "diff", "--name-only", "--no-renames", branched, head)
+        # Generated files (lock files) change in many PRs: they'd say nothing here.
+        files = [path for path in map(unquoted, changes.splitlines()) if not generated(path)]
+        span = ("--first-parent", f"{branched}..{ref}")  # a merged PR is one
+        behind = int(await self._git(clone, "rev-list", "--count", *span))
+        return BaseCompared(
+            base=pr.base,
+            ref=ref,
+            fetched=fetched,
+            branched=branched,
+            behind=behind,
+            landed=await self._landed(clone, span, files) if behind and files else (),
+            conflicts=await self._conflicts(clone, ref, head),
+            overlaps=await self._overlaps(pr, set(files), others),
+        )
+
+    async def _landed(
+        self, clone: Path, span: tuple[str, ...], files: list[str]
+    ) -> tuple[tuple[str, str], ...]:
+        """The commits in ``span`` that change ``files``: ``(sha, title)``, newest first. A
+        merge's title is its PR's (GitHub's "Merge pull request #12 from …" has it below)."""
+        log = await self._git(
+            clone, "log", "--format=%h%x00%s%x00%b%x1e", *span, "--", *files, env=_LITERAL
+        )
+        found = []
+        for commit in filter(None, (entry.strip() for entry in log.split("\x1e"))):
+            sha, subject, body = (commit.split("\x00") + ["", ""])[:3]
+            if number := _MERGED_PR.match(subject):
+                title = body.strip().partition("\n")[0]
+                subject = f"#{number[1]} {title}".strip()
+            found.append((sha, subject))
+        return tuple(found)
+
+    async def _conflicts(self, clone: Path, ref: str, head: str) -> tuple[str, ...] | None:
+        """The files that conflict merging ``head`` into ``ref``, as GitHub would (nothing
+        checked out: ``git merge-tree``, which may fetch the files it merges); None if git
+        can't tell."""
+        args = ("merge-tree", "--write-tree", "--name-only", "--no-messages", ref, head)
+        try:
+            output = await self._git(clone, *args, ok=(0, 1))  # 1: it conflicts
+        except GitError as e:
+            logger.warning(f"Couldn't tell if {head[:7]} merges into {ref}: {e}")
+            return None
+        conflicted = output.split("\n\n", 1)[0].splitlines()[1:]  # after the tree
+        return tuple(unquoted(path) for path in dict.fromkeys(conflicted))
+
+    async def _overlaps(self, pr: PR, files: set[str], others: Sequence[PR]) -> tuple[Overlap, ...]:
+        """The open PRs among ``others`` that change some of ``files``, most shared first.
+        Their files are read a few at a time (the first time, a big repo's take a second)."""
+        theirs = [o for o in others if o.repo == pr.repo and o.number != pr.number]
+        limit = asyncio.Semaphore(8)
+
+        async def shared(other: PR) -> Overlap | None:
+            async with limit:
+                common = tuple(sorted(files & await self._files_of(other)))
+            return Overlap(other.number, other.title, other.author, common) if common else None
+
+        found = [o for o in await asyncio.gather(*map(shared, theirs)) if o]
+        self._forget_files(pr.repo, theirs)
+        return tuple(sorted(found, key=lambda o: (-len(o.files), -o.number)))
+
+    async def _files_of(self, pr: PR) -> frozenset[str]:
+        """The files an open PR changes, from the clone, kept by head (empty if it isn't
+        synced: no network)."""
+        key = (pr.ref, pr.head_sha)
+        if key not in self._files:
+            changes = await self.numstat(pr)
+            if changes is None:
+                return frozenset()
+            self._files[key] = frozenset(change.path for change in changes)
+        return self._files[key]
+
+    def _forget_files(self, repo: str, open_prs: Sequence[PR]) -> None:
+        """Let go of the files of the repo's PRs no longer open as they were."""
+        current = {(pr.ref, pr.head_sha) for pr in open_prs}
+        for key in [key for key in self._files if key[0].repo == repo and key not in current]:
+            del self._files[key]
+
     async def _fetch_head(self, clone: Path, pr: PR) -> None:
         """Fetch the PR's head, unless the clone has it already."""
         if (await self._pr_heads(clone)).get(pr.number) != pr.head_sha:
@@ -832,18 +964,31 @@ class GitRepos:
         shutil.rmtree(staging)
 
     async def _git(
-        self, cwd: Path, *args: str, stdin: str | None = None, env: dict | None = None
+        self,
+        cwd: Path,
+        *args: str,
+        stdin: str | None = None,
+        env: dict | None = None,
+        ok: tuple[int, ...] = (0,),
     ) -> str:
-        output = await self._git_bytes(cwd, *args, stdin=stdin, env=env)
+        output = await self._git_bytes(cwd, *args, stdin=stdin, env=env, ok=ok)
         return output.decode(errors="replace")
 
     async def _git_bytes(
-        self, cwd: Path, *args: str, stdin: str | None = None, env: dict | None = None
+        self,
+        cwd: Path,
+        *args: str,
+        stdin: str | None = None,
+        env: dict | None = None,
+        ok: tuple[int, ...] = (0,),
     ) -> bytes:
-        return await self._run("git", "-C", str(cwd), *args, stdin=stdin, env=env)
+        return await self._run("git", "-C", str(cwd), *args, stdin=stdin, env=env, ok=ok)
 
     @staticmethod
-    async def _run(*args: str, stdin: str | None = None, env: dict | None = None) -> bytes:
+    async def _run(
+        *args: str, stdin: str | None = None, env: dict | None = None, ok: tuple[int, ...] = (0,)
+    ) -> bytes:
+        """What the command prints; GitError if it exits with other than ``ok``."""
         try:
             process = await asyncio.create_subprocess_exec(
                 *args,
@@ -855,6 +1000,6 @@ class GitRepos:
         except OSError as e:  # git isn't installed, say
             raise GitError(f"Couldn't run {_command(args)}: {e}") from e
         stdout, stderr = await process.communicate(stdin.encode() if stdin is not None else None)
-        if process.returncode != 0:
+        if process.returncode not in ok:
             raise GitError(f"{_command(args)} failed: {stderr.decode().strip()}")
         return stdout

@@ -12,6 +12,14 @@ def rendered(entry) -> str:
     return console.export_text()
 
 
+def test_what_a_review_was_told_shows_in_the_pane():
+    """Purr's notes to the agent show as a line each: the base as it is now, and news."""
+    base = rendered({"kind": "base", "text": "Compared with main, fetched just now: …"})
+    assert base.strip() == "◆ Compared with main, fetched just now: …"
+    news = rendered({"kind": "news", "text": "alice"})
+    assert news.strip() == "◆ New on GitHub, passed on to the agent: alice"
+
+
 def test_a_proposal_shows_everything_that_would_be_posted():
     text = rendered(
         {
