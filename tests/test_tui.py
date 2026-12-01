@@ -1261,6 +1261,42 @@ async def test_each_step_in_the_transcript_stands_apart(tmp_path):
         assert steps[6] == "" and "Yes: stop() doesn't wait." in steps[7]
 
 
+async def test_a_proposal_made_again_unchanged_shows_once_in_full(tmp_path):
+    """You asked something instead of approving; the agent answered and proposed the
+    same again: a line, not all of it again. Also when the transcript's drawn again."""
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: len(pr_ids(app)) == 1)
+        session = app.main.repo.session
+        await until(pilot, lambda: session.pr is not None and session._drawn is not None)
+        proposal = {
+            "kind": "comment",
+            "description": "Comment with 1 inline note",
+            "comments": [{"path": "bus.py", "line": 42, "body": "Race here"}],
+        }
+        propose = {"kind": "tool_use", "name": "mcp__purr__propose_action"}
+        for entry in [
+            {**propose, "input": proposal},
+            {"kind": "set_aside", "text": "Comment with 1 inline note"},
+            {"kind": "user", "text": "is the race real?"},
+            {"kind": "text", "text": "Yes: stop() doesn't wait. I still propose the comment."},
+            {**propose, "input": {**proposal, "description": "The same comment"}},
+        ]:
+            session.append(str(session.pr.ref), entry)
+        await pilot.pause(0.1)
+        for _ in range(2):
+            shown = transcript(app)
+            assert shown.count("bus.py:42  Race here") == 1
+            assert "Yes: stop() doesn't wait." in shown
+            assert "Proposed again, unchanged: The same comment" in shown
+            session.redraw()
+            await pilot.pause(0.1)
+
+
 async def test_a_review_at_work_keeps_moving(tmp_path):
     """While the agent works, its PR's mark spins and the PR pane counts the time;
     both stop when it's waiting on you, and when it's done."""

@@ -109,12 +109,17 @@ commits), do that here too: the push then replaces the branch's commits. Never r
 
 
 def set_aside_note(proposals: list[str]) -> str:
-    """For the agent, ahead of your message: you wrote instead of approving its proposal."""
+    """For the agent, ahead of your message: you wrote instead of approving its proposal.
+    It answers you first; a proposal it still stands by, it proposes again in a line (the
+    transcript shows it as one too, see purr.tui.entries)."""
     what = "; ".join(f"“{p}”" for p in proposals)
     return (
         f"<purr-note>The user wrote instead of approving your proposal ({what}), so it was "
-        "set aside. Answer them; then, if you still recommend posting something, call "
-        "propose_action again, changed or as it was.</purr-note>\n\n"
+        "set aside. First answer what they wrote, in your reply, as if nothing were "
+        "proposed: the answer goes in your reply, not only in your thinking. Then, if you "
+        "still recommend posting it as it was, call propose_action again with it unchanged "
+        'and add one line, "I still propose …", rather than the whole proposal again. If '
+        "what you recommend changed, propose the new one and say what changed.</purr-note>\n\n"
     )
 
 

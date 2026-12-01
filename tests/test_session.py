@@ -41,6 +41,31 @@ def test_a_proposal_shows_everything_that_would_be_posted():
     assert "reply in thread  Still there." in text
 
 
+def test_a_proposal_made_again_unchanged_is_a_line():
+    """Proposed again as it was (after you asked something), it's a line: it's above in
+    full. Changed, or a push (its commits are the worktree's then), it's in full again."""
+    proposal = {
+        "kind": "comment",
+        "description": "Comment with 1 inline note",
+        "body": "Looks good.",
+        "comments": [{"path": "bus.py", "line": 42, "body": "Race here"}],
+    }
+
+    def shown(again: dict, before: dict | None = proposal) -> str:
+        console = Console(width=100, record=True)
+        entry = {"kind": "tool_use", "name": "mcp__purr__propose_action", "input": again}
+        console.print(render_entry(entry, proposed=before))
+        return console.export_text().strip()
+
+    reworded = {**proposal, "description": "Still a comment with 1 note"}
+    assert shown(reworded) == "⏺ Proposed again, unchanged: Still a comment with 1 note"
+    assert "bus.py:42  Race here" in shown(proposal, before=None)
+    changed = {**proposal, "comments": [{"path": "bus.py", "line": 43, "body": "Race here"}]}
+    assert "bus.py:43  Race here" in shown(changed)
+    push = {"kind": "push", "description": "Push 1 commit"}
+    assert shown(push, before=push).startswith("⏺ Proposed: Push 1 commit")
+
+
 def test_paths_in_tool_calls_are_relative_to_the_worktree():
     text = rendered(
         {

@@ -442,6 +442,9 @@ async def test_follow_up_continues_the_session(make):
     # Writing instead of approving sets the proposal aside, and the agent's told so.
     assert followup["prompt"].endswith("\n\nIs the race real?")
     assert "set aside" in followup["prompt"] and proposal.description in followup["prompt"]
+    # It answers first; the same proposal again is a line, not all of it.
+    assert "First answer what they wrote" in followup["prompt"]
+    assert '"I still propose …"' in followup["prompt"]
     assert not await s.store.pending_actions(REF)
     assert s.client.of(ActionResolved)[-1].action_id == proposal.id
     # It proposes again (the fake always does), and the PR needs you again.
