@@ -1074,7 +1074,7 @@ class ReviewWorker(BaseWorker):
         it last looked at what's said)."""
         runs = await self._store.runs(ref)
         at = runs[-1].get("queued_at") if runs else None
-        return datetime.fromtimestamp(at / 1000, UTC) if at else None
+        return datetime.fromisoformat(at) if at else None
 
 
 def _comment(comment: PRComment) -> dict:

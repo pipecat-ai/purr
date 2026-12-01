@@ -365,6 +365,31 @@ async def test_whats_new_on_github_goes_to_the_agent_once(make):
     assert "(from carol)" in s.agent.runs[5]["prompt"]
 
 
+async def test_whats_new_after_a_restart_is_since_the_last_turn(make):
+    """After a restart, Purr doesn't know when the agent last looked: what's said since
+    its last turn is news to it, what's said before isn't."""
+    from datetime import UTC, datetime
+
+    from purr.messages import SaidOnGitHub
+    from purr.models import Remark
+
+    async def seed(store, agent):
+        await store.upsert_pr(make_pr())
+        review = await store.start_review(REF)
+        await store.set_review_session(review.id, "11111111-1111-1111-1111-111111111111")
+        await store.start_run(REF, kind="review", review_id=review.id, session_id=None)
+        await store.finish_review(review.id, summary="ok", findings=[])
+        await store.set_pr_state(REF, PRState.NEEDS_YOU)
+        agent.sessions.add("11111111-1111-1111-1111-111111111111")
+
+    s = await make(before_start=seed)
+    old = Remark("alice", "Seen it", "2020-01-01T00:00:00Z")
+    new = Remark("bob", "Needs a test", datetime.now(UTC).isoformat())
+    await s.client.send_bus_message(SaidOnGitHub(source="github", pr=str(REF), said=[old, new]))
+    sent = await s.client.request(SendMessage(pr=REF, text="Thoughts?"))
+    assert sent.news == ["bob"]
+
+
 async def test_follow_up_continues_the_session(make):
     s = await make()
     await s.store.upsert_pr(make_pr())
