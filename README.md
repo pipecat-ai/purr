@@ -22,9 +22,8 @@ It was first built to help review the pull requests sent to
 - Groups PRs by what they need from you.
 - Lets you talk to the agent about each PR, and comment on lines of the diff.
 - Tells the agent what's new on the PR's conversation on GitHub, even while it works.
-- Starts each review from the PR's base as it is now: what landed since the PR branched,
-  whether it still merges, and other open PRs that change the same files. So work that's
-  done already, or being done elsewhere, shows up first.
+- Checks each PR against its base as it is now, and against the other open PRs, so work
+  that's done already, or being done elsewhere, shows up first.
 - Posts reviews, pushes changes and merges, one key each, as you.
 - Follows several repos at once.
 - Asks before doing anything risky, and can run in a sandbox.
@@ -46,7 +45,8 @@ To look around without starting reviews, run `purr --no-auto-review`.
 
 ## 🧭 How to use it
 
-1. Pick a repo (`enter`, or its number). `+` adds another repo to watch.
+1. Pick a repo (`enter`, or its number). `+` adds another repo to watch, `-` stops
+   watching one.
 2. Pick a PR. *Up next* lists a few PRs nobody has taken, and why.
 3. `r` reviews it. PRs assigned to you are reviewed without asking.
 4. Read the review and the diff (`d`). Ask the agent anything (`enter`).
@@ -59,8 +59,8 @@ To look around without starting reviews, run `purr --no-auto-review`.
 You can also ask the agent to change the PR. It commits the change on your machine and
 proposes a push. Nothing goes to GitHub until you say so:
 
-- The diff (`d`) shows the PR with the change. The agent's lines are in blue, and `u`
-  shows only those.
+- The diff (`d`) shows the PR with the change. The agent's lines are in blue, with the
+  PR's lines it replaced above them. `u` shows only the agent's changes.
 - `a` pushes the change. `x` drops it.
 - If you ask it to rebase the PR, `a` force-pushes it, but only if nobody pushed to the PR
   since.
@@ -88,6 +88,7 @@ proposes a push. Nothing goes to GitHub until you say so:
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |
+| The merge box (`m` again merges) | Run the CI that GitHub holds for approval | Close it |
 
 ## ⌨️ Keys
 
@@ -96,7 +97,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | Key | Does |
 |---|---|
 | `enter` | Ask the agent |
-| `tab` | Switch between the list and the PR |
+| `tab` | Switch between the list and the PR. On a group's heading, fold or open it. |
 | `n` / `p` | Next / previous PR |
 | `/` | Search |
 | `o` | Open on GitHub |
@@ -111,6 +112,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `z` | Full screen |
 | `!` | A shell in the PR's checkout |
 | `c` | The PR's session in Claude Code |
+| `1`–`9` / `0` | A repo by its number / home |
 | `ctrl+p` | Find any repo or PR |
 | `ctrl+n` | The latest news |
 | `i` | Settings |
@@ -125,14 +127,15 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `tab` | Open or close a file or a comment. On a `@@` line, show the lines around it. |
 | `e` | Open or close all files |
 | `u` | Only what the agent changed and you haven't pushed, or all of the diff again |
-| `shift+↑` / `shift+↓` | Select lines |
+| `shift+↑` / `shift+↓` | Select lines (or `ctrl+space`, then move) |
 | `enter` | Ask the agent about the selected lines. On your comment, edit it. |
 | `c` | Comment on the selected lines |
 | `r` | Reply to a comment |
 | `x` | Delete your comment, or drop one of the agent's |
+| `a` / `m` | Accept what the box says / merge, as in the PR's pane |
 | `z` | Full screen, or the conversation next to it |
 | `shift+tab` | Go to the conversation |
-| `d` / `esc` | Close the diff, back to where you were |
+| `d` / `esc` | Close the diff, back to where you were (`esc` lets a selection go first) |
 
 The mouse works too: scroll anything, and click a line in the diff (`shift`+click selects).
 
@@ -145,7 +148,7 @@ The mouse works too: scroll anything, and click a line in the diff (`shift`+clic
 | `tab` | Take the suggested question |
 | `↑` / `↓` | What you asked before on this PR |
 | `ctrl+r` | Search what you asked on any PR |
-| `/` | Commands: `/help`, `/review`, `/model`, `/cost`, `/theme`, `/compact`, and the repo's skills |
+| `/` | Commands: `/review`, `/model`, `/cost`, `/theme`, `/compact`, the repo's skills, …; `/help` lists them |
 | `esc` | Back to the PR's pane |
 
 ### Editing text
@@ -173,6 +176,11 @@ These work wherever you type: the prompt, a comment, a file in Purr's editor.
 - Each review is a Claude agent working on a checkout of the PR.
 - It follows the repo's `CLAUDE.md` or `AGENTS.md`, and your `review.md` and `code.md`.
 - Full reviews use the repo's review skill if it has one (Pipecat's is `code-review`).
+- Each review and re-review first fetches the PR's base. The agent is told what landed
+  since the PR branched, whether the PR still merges, and which other open PRs change the
+  same files.
+- What's said on the PR on GitHub (comments, reviews) is passed on to the agent, even
+  while it works.
 - The agent never posts. It proposes, and you decide.
 
 ## 🎨 Make it yours
@@ -187,7 +195,7 @@ These work wherever you type: the prompt, a comment, a file in Purr's editor.
 | `~/.config/purr/settings.toml` | Models, polling, how many reviews at once, the theme, … |
 
 - Instructions and permissions apply from the agent's next turn. Settings apply when Purr
-  restarts.
+  restarts, except a new theme, which applies right away.
 - Inside a repo, `i` edits that repo's own instructions, permissions and review skill.
 - `/theme` picks a theme.
 - `purr --help` lists the command-line flags.
