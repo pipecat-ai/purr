@@ -14,7 +14,7 @@ from purr.actions import ActionError, GhWriter, GitHubWriter, execute, post_comm
 from purr.git import GitError, GitRepos
 from purr.github import GitHub, GitHubError, RemotePR, Snapshot, Standing
 from purr.jobs import Busy, Done, Failed, Invalid, NotFound, handles
-from purr.merging import blockers, concerns, new_concerns
+from purr.merging import blockers, concerns, conflicts, new_concerns
 from purr.messages import (
     GITHUB_WORKER,
     ActionResolved,
@@ -753,7 +753,13 @@ class GitHubWorker(BaseWorker):
             blockers=blockers(check, approved),
             concerns=concerns(check, me),
             email=await self._repos.email(ref.repo) if self._repos else "",
+            rebase=conflicts(check) and check.pushable and await self._talked(ref),
         )
+
+    async def _talked(self, ref: PRRef) -> bool:
+        """It's been reviewed here: there's a conversation with its agent to ask in."""
+        review = await self._store.latest_review(ref)
+        return bool(review and review.session_id)
 
     async def _merged(self, ref: PRRef) -> None:
         """Show it merged right away; the next poll would only find it out."""

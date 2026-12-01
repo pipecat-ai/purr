@@ -188,6 +188,30 @@ def test_the_merge_box_lists_checks_while_ci_runs():
     assert "⚠ alice hasn't approved" in shown
 
 
+def test_the_merge_box_offers_the_agents_rebase_for_conflicts():
+    """Conflicts: a has the agent rebase it, not m check again (nothing changed). If its
+    branch doesn't take your pushes, its author has to: m checks again after."""
+    from purr.messages import MergeReadiness
+    from purr.models import MergeCheck
+    from purr.tui.merge_box import can_rebase, render_merge
+
+    pr = PR("a/b", 7, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    check = MergeCheck(
+        head_sha="abc", base="main", method="merge", mergeable="CONFLICTING", pushable=True
+    )
+    blocked = ["It has conflicts with main"]
+    rebase = MergeReadiness(check=check, blockers=blocked, concerns=[], rebase=True)
+    shown = str(render_merge(pr, rebase))
+    assert "✗ It has conflicts with main" in shown and "[a] rebase it   [x] close" in shown
+    assert "check again" not in shown and can_rebase(rebase)
+    check = MergeCheck(head_sha="abc", base="main", method="merge", mergeable="CONFLICTING")
+    theirs = MergeReadiness(check=check, blockers=blocked, concerns=[])
+    shown = str(render_merge(pr, theirs))
+    assert "Its branch doesn't take your pushes: ask its author to rebase it" in shown
+    assert "[m] check again   [x] close" in shown and "[a]" not in shown
+    assert not can_rebase(theirs)
+
+
 def test_the_merge_box_waits_while_github_works_out_if_it_can_be_merged():
     from dataclasses import replace
 

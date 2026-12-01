@@ -33,9 +33,9 @@ from purr.messages import (
     StopAgent,
 )
 from purr.models import PR, ActionKind, GHState, PRRef, ReviewStatus
-from purr.review.agent import claude_code_command
+from purr.review.agent import claude_code_command, rebase_request
 from purr.tui.dialogs import AlwaysScreen, ConfirmScreen, NoticeScreen
-from purr.tui.merge_box import can_run_ci, settling
+from purr.tui.merge_box import can_rebase, can_run_ci, settling
 from purr.tui.session import PRSession, SessionState
 from purr.tui.views import PurrView
 
@@ -218,6 +218,9 @@ class PRKeys(PurrView):
         if can_run_ci(state.merge):
             await self._run_ci(pr, state)
             return
+        if can_rebase(state.merge):
+            await self._rebase(pr, state)
+            return
         if not (post := await self._to_post(pr, state)):
             return
         async with self._doing(pr, post.doing):
@@ -385,6 +388,15 @@ class PRKeys(PurrView):
             except PurrError as e:
                 self.notify(str(e), severity="error")
         self._follow_merge(pr, state)
+
+    async def _rebase(self, pr: PR, state: SessionState) -> None:
+        """a on the merge box, with conflicts: ask the agent to rebase the PR, in its
+        conversation, as if you'd written it. Its push comes back for you to approve; then
+        your approval, which was of the head before, and m."""
+        assert state.merge is not None
+        base = state.merge.check.base or pr.base or "its base"
+        if await self.session.write(pr, rebase_request(base)):
+            self.session.show_doing()
 
     async def _merge(self, pr: PR, state: SessionState) -> None:
         """Merge past what you saw, unless something new came up: then you see it again."""

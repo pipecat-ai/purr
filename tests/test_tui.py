@@ -1829,6 +1829,37 @@ async def test_the_decision_box_shows_only_when_its_needed(tmp_path):
         await until(pilot, lambda: agent.insteads == ["use uv run pytest -x"])
 
 
+async def test_a_rebases_a_pr_with_conflicts(tmp_path):
+    """m finds conflicts with its base: a asks the agent to rebase it, in the PR's
+    conversation, as if you'd written it there, and the merge box goes."""
+    from purr.models import MergeCheck, PRRef
+    from purr.review.agent import rebase_request
+
+    app, github = make_app(tmp_path)
+    agent = app.purr.agent
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: len(pr_ids(app)) == 1)
+        await pilot.press("r")
+        await until(pilot, lambda: "[a] request changes" in decision(app))
+        await until(pilot, lambda: not app.purr.runner.get_worker("reviews").running)
+        github.merge_checks[PRRef("pipecat-ai/pipecat", 1)] = MergeCheck(
+            head_sha="abc", base="main", method="merge", mergeable="CONFLICTING", pushable=True
+        )
+        await pilot.press("m")
+        await until(pilot, lambda: "Can't merge #1 yet:" in decision(app))
+        assert "[a] rebase it" in decision(app) and app.main.repo.a_does() == "Rebase"
+        await pilot.press("a")
+        await until(pilot, lambda: len(agent.runs) == 2)
+        assert agent.runs[1]["prompt"].endswith(rebase_request("main"))
+        await until(pilot, lambda: "> Rebase the PR on main: it has conflicts" in transcript(app))
+        assert app.main.repo.session.state().merge is None
+        await until(pilot, lambda: "[a] request changes" in decision(app))  # proposed again
+
+
 async def test_requests_for_your_review_and_replies_to_you(tmp_path):
     from purr.models import PRRef, PRState, Reply
 

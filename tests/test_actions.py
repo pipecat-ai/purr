@@ -491,6 +491,24 @@ async def test_merging_is_your_final_decision(approved):
         await request(client, CheckMerge(pr=REF), timeout=5)
 
 
+async def test_conflicts_offer_the_agents_rebase(approved):
+    """Conflicts with its base: a has the agent rebase it, if its branch takes your pushes
+    and there's a conversation with the agent to ask in."""
+    store, github, writer, client, approval = approved
+    conflicting = replace(READY, mergeable="CONFLICTING", merge_state="DIRTY", pushable=True)
+    github.merge_checks[REF] = conflicting
+    readiness = await request(client, CheckMerge(pr=REF), timeout=5)
+    assert "It has conflicts with main" in readiness.blockers
+    assert not readiness.rebase  # never reviewed here: nobody to ask
+    review = await store.start_review(REF)
+    await store.set_review_session(review.id, "s1")
+    assert (await request(client, CheckMerge(pr=REF), timeout=5)).rebase
+    github.merge_checks[REF] = replace(conflicting, pushable=False)
+    assert not (await request(client, CheckMerge(pr=REF), timeout=5)).rebase
+    github.merge_checks[REF] = replace(READY, pushable=True)  # no conflicts: nothing to fix
+    assert not (await request(client, CheckMerge(pr=REF), timeout=5)).rebase
+
+
 async def test_commits_since_you_approved_stop_a_merge(approved):
     store, github, writer, client, approval = approved
     await request(client, ApproveAction(action_id=approval.id), timeout=5)
@@ -561,6 +579,48 @@ async def test_approving_a_push(tmp_path):
             await request(client, ApprovePR(pr=REF), timeout=5)
             assert writer.reviews[-1]["commit_id"] == "e0b9581"
             assert (await store.get_pr(REF)).state == PRState.DONE
+        finally:
+            await runner.end()
+            await asyncio.wait_for(task, 5)
+
+
+async def test_after_pushing_a_rebase_you_approve_it_again(tmp_path):
+    """You'd approved it, then pushed the agent's rebase (it had conflicts): your approval
+    was of the head before, so it needs you again, and approving is next, then merging."""
+    from purr.models import Verdict
+
+    async with Store.connect(":memory:") as store:
+        await store.upsert_pr(
+            PR(repo=REF.repo, number=REF.number, title="Fix units", author="eric7h", url="u",
+               head_sha="abc", updated_at="2026-11-20T10:00:00Z")
+        )  # fmt: skip
+        review = await store.start_review(REF)
+        await store.finish_review(review.id, summary="Fine", findings=[])
+        await store.set_verdict(REF, Verdict(ActionKind.APPROVE, "abc"))
+        await store.set_pr_state(REF, PRState.NEEDS_YOU)  # the push it proposes waits on you
+        payload = {"commit": "e0b9581", "onto": "abc", "repo": REF.repo, "branch": "fix/units"}
+        push = await store.add_pending_action(
+            REF, kind=ActionKind.PUSH, description="Force-push e0b9581", payload=payload
+        )
+        writer = FakeWriter()
+        worker = GitHubWorker(
+            store=store, github=FakeGitHub(), writer=writer, repos=FakeRepos(tmp_path),
+            interval=3600,
+        )  # fmt: skip
+        client = BaseWorker("client")
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker, client)
+        task = asyncio.create_task(runner.run(auto_end=False))
+        try:
+            await request(client, ApproveAction(action_id=push.id), timeout=5)
+            assert (await store.get_pr(REF)).state == PRState.NEEDS_YOU
+            # Your approval isn't of what's there now (GitHub may keep it, of abc, or
+            # dismiss it, as this one does).
+            assert await store.approved_head(REF) != "e0b9581"
+            await request(client, ApprovePR(pr=REF), timeout=5)
+            assert writer.reviews[-1]["commit_id"] == "e0b9581"
+            assert await store.approved_head(REF) == "e0b9581"
+            assert (await store.get_pr(REF)).state == PRState.DONE  # to merge
         finally:
             await runner.end()
             await asyncio.wait_for(task, 5)

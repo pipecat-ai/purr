@@ -262,12 +262,15 @@ class DismissReplies(Request[Done]):
 class MergeReadiness:
     """Where a PR stands for merging, fresh from GitHub (see :mod:`purr.merging`), and the
     email the merge goes out with: yours to git in the repo ("" if git has none, and
-    GitHub picks)."""
+    GitHub picks). ``rebase``: the agent can rebase it (a asks it to): it has conflicts,
+    its branch takes your pushes, and it's been reviewed here, so there's a conversation
+    to ask in."""
 
     check: MergeCheck
     blockers: list[str]  # no merging past these
     concerns: list[str]  # merging anyway is your call
     email: str = ""
+    rebase: bool = False
 
 
 @dataclass(kw_only=True)
