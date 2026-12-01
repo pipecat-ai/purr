@@ -1413,10 +1413,10 @@ async def test_esc_stops_the_agent_from_its_pane_and_r_asks_before_starting_over
         await pilot.press("escape")
         await until(pilot, lambda: focused(app) == "transcript")
         await pilot.pause(0.1)
-        assert working.display and "◼ Stopped" not in transcript(app)
+        assert working.display and "■ Stopped" not in transcript(app)
         assert "Stop" in footer(app)
         await pilot.press("escape")
-        await until(pilot, lambda: "◼ Stopped" in transcript(app))
+        await until(pilot, lambda: "■ Stopped" in transcript(app))
         assert not working.display and focused(app) == "transcript"
 
 
@@ -1772,7 +1772,7 @@ async def test_writing_instead_of_approving_says_so_in_the_thread(tmp_path):
         await pilot.press("enter", *"is the race real?", "enter")
         await until(pilot, lambda: "> is the race real?" in transcript(app))
         lines = transcript(app).splitlines()
-        [aside] = [i for i, line in enumerate(lines) if "◼ Proposal set aside:" in line]
+        [aside] = [i for i, line in enumerate(lines) if "■ Proposal set aside:" in line]
         assert "Post 1 comment and request changes" in lines[aside]
         assert lines[aside + 2].startswith("> is the race real?")  # then what you wrote
 

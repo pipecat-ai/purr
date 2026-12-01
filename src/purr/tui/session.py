@@ -203,7 +203,7 @@ def _review_status(pr: PR, review: Review | None, outcome: Outcome, state: Sessi
     if review is None:
         return _not_reviewed(pr)
     if review.status == ReviewStatus.FAILED and review.error == STOPPED:
-        return Text.assemble(("◼ Review stopped", "bold yellow"), (" · r to review it", "dim"))
+        return Text.assemble(("■ Review stopped", "bold yellow"), (" · r to review it", "dim"))
     if review.status == ReviewStatus.FAILED:
         return Text(f"✗ Review failed: {review.error}", style="bold red")
     if review.status == ReviewStatus.FINISHED:
