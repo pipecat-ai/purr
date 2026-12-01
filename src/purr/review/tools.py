@@ -6,6 +6,12 @@ PURR_TOOL_PREFIX = f"mcp__{PURR_SERVER}__"
 SUBMIT_REVIEW = "submit_review"
 PROPOSE_ACTION = "propose_action"
 GET_REVIEW_THREADS = "get_review_threads"
+# All of them, as Claude Code names them. They only tell Purr things (nothing reaches
+# GitHub until you approve it), so they're allowed outright: in auto mode, Claude Code's
+# classifier took a proposal to post a review for posting it, and denied it.
+PURR_TOOLS = [
+    PURR_TOOL_PREFIX + name for name in (SUBMIT_REVIEW, PROPOSE_ACTION, GET_REVIEW_THREADS)
+]
 
 SUBMIT_REVIEW_SCHEMA = {
     "type": "object",
@@ -39,7 +45,8 @@ PROPOSE_ACTION_SCHEMA = {
             "type": "string",
             "enum": ["request_changes", "approve", "comment", "push"],
             "description": (
-                "The GitHub review to submit if the user approves. Or `push`, only when "
+                "What to propose, for the user to approve or dismiss in Purr (nothing is "
+                "posted until they do): the GitHub review to submit. Or `push`, only when "
                 "the user asks for one: the commits you made here go to the PR's branch, "
                 "or replace its commits if you rebased it (Purr describes it; the other "
                 "fields don't apply)."

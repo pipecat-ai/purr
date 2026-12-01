@@ -56,6 +56,7 @@ from purr.review.tools import (
     PROPOSE_ACTION_SCHEMA,
     PURR_SERVER,
     PURR_TOOL_PREFIX,
+    PURR_TOOLS,
     SUBMIT_REVIEW,
     SUBMIT_REVIEW_SCHEMA,
 )
@@ -944,6 +945,7 @@ class ClaudeReviewAgent:
                 else json.dumps({"permissions": {"deny": GITHUB_DENY_RULES}})
             ),
             disallowed_tools=list(GITHUB_DENY_RULES),
+            allowed_tools=list(PURR_TOOLS),  # Purr's own: they only tell Purr things
             # Only the user's own settings: a PR's .claude/settings.json could define
             # hooks, and those run commands. The repo's skills come in as a plugin.
             setting_sources=["user"],
