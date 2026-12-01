@@ -114,6 +114,7 @@ class RepoView(PRKeys):
         self.query_one(DiffPane).display = False
         self._left = "list"  # what's on the left: the PR list, or a PR's diff
         self._zoomed_from_left = False  # z on the PR's pane was pressed from the left one
+        self._before_diff: Widget | None = None  # what had the focus when the diff opened
         self._pane_shown_at = 0.0  # when the PR's pane last caught up with the cursor
         # PRs something works on (see _working): their mark spins, like the PR pane's line.
         self._spinning: set[str] = set()
@@ -609,8 +610,8 @@ class RepoView(PRKeys):
 
     async def action_diff(self) -> None:
         """The PR's diff in the list's place, full screen, to read line by line, ask about
-        and comment on: z or esc shows the PR's pane next to it, d closes it (esc too, from
-        there). D: the whole diff in your pager."""
+        and comment on: z shows the PR's pane next to it, d or esc closes it, back to where
+        you were. D: the whole diff in your pager."""
         if self.diff_shown:
             self.close_diff()
             return
@@ -624,6 +625,7 @@ class RepoView(PRKeys):
             self.notify(message, severity="warning")
             return
         await self.diff.show(pr, diff)
+        self._before_diff = self.app.focused  # the list, or the PR's pane
         self._left = "diff"
         self.query_one("#prs-pane").display = False
         self.diff.display, self.session.display = True, False  # zoomed
@@ -632,13 +634,19 @@ class RepoView(PRKeys):
         self.refresh_bindings()  # esc zooms out
 
     def close_diff(self) -> None:
-        """The list again, in the diff's place (and the PR's pane, if the diff was zoomed)."""
+        """The list and the PR's pane again, in place of the diff, the focus back where it
+        was when the diff opened (the list, or the PR's pane)."""
         self._left = "list"
         self.diff.display = False
         self.diff.remove_class("-wide")
         self.session.display = True
         self.query_one("#prs-pane").display = True
-        self.query_one(PRList).focus()
+        back, self._before_diff = self._before_diff, None
+        if back is not None and back.is_attached and self.session in back.ancestors:
+            back.focus()
+        else:
+            self.query_one(PRList).focus()
+        self.refresh_bindings()
 
     def diff_changed(self, pr: str) -> None:
         """What's been said on a PR changed: its diff shows it, if it's the one shown."""

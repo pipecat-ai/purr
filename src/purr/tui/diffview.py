@@ -565,7 +565,6 @@ class DiffPane(Vertical):
         Binding("u", "only_unpushed", "Not pushed"),  # with commits not pushed yet
         Binding("n", "next_change(1)", "Next change", group=_CHANGES),
         Binding("p", "next_change(-1)", "Previous change", group=_CHANGES),
-        Binding("escape", "repo('unzoom')", "Zoom out"),  # zoomed: esc zooms out first
         Binding("escape,d", "close", "Close"),  # selecting, esc unselects: d, then
         *pane_keys(["zoom", "approve", "merge"]),
         Binding("shift+tab", "repo('switch_pane')", "Review", key_display="⇧tab"),
@@ -712,8 +711,6 @@ class DiffPane(Vertical):
         await self.purr_app.main.repo.run_action(action)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
-        if parameters == ("unzoom",):
-            return self.purr_app.main.repo.zoomed
         if parameters == ("approve",):
             return bool(self.purr_app.main.repo.a_does())
         if action == "reply":  # on a comment on GitHub; elsewhere r reviews (the repo's)

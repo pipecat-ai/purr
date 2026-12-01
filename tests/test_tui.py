@@ -2040,7 +2040,7 @@ async def test_a_merge_it_cant_do_says_so_and_x_closes_it(tmp_path):
         assert "Can't merge" not in decision(app) and session.state().merge is None
 
 
-async def test_esc_zooms_out_first(tmp_path):
+async def test_esc_zooms_out_first_and_closes_the_diff(tmp_path):
     from purr.models import PRRef
 
     app, github = make_app(tmp_path)
@@ -2062,14 +2062,21 @@ async def test_esc_zooms_out_first(tmp_path):
         await until(pilot, lambda: "Zoom out" in footer(app))  # drawn a moment later
         await pilot.press("escape")
         assert not repo.zoomed and focused(app) == "prs" and in_repo(app)
-        # The diff opens zoomed: esc zooms out, then closes it.
+        # The diff opens zoomed: esc closes it, back to the list and the PR's pane.
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown)
         assert repo.zoomed and not repo.session.display
         await pilot.press("escape")
-        assert not repo.zoomed and repo.diff_shown and repo.session.display
+        assert not repo.diff_shown and not repo.zoomed and repo.session.display
+        assert focused(app) == "prs"
+        # From the PR's pane, back to it.
+        await pilot.press("tab")
+        assert focused(app) == "transcript"
+        await pilot.press("d")
+        await until(pilot, lambda: repo.diff_shown and focused(app) == "diff")
         await pilot.press("escape")
-        assert not repo.diff_shown and focused(app) == "prs"
+        assert not repo.diff_shown and not repo.zoomed and focused(app) == "transcript"
+        await pilot.press("tab")
         # z zooms it out and in again; d closes it, zoomed or not, back to both panes.
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown)
@@ -2413,8 +2420,8 @@ async def test_the_prs_pane_fills_its_width_after_the_diff_had_the_screen(tmp_pa
         await until(pilot, lambda: not log.scrollable_content_region.width)  # laid out so
         await repo.session.details_changed()  # its overview, written again meanwhile
         assert widest() <= 20  # wrapped for the pane's least width
-        await pilot.press("escape")  # both panes
-        await until(pilot, lambda: repo.session.display)
+        await pilot.press("escape")  # closed: the list and the PR's pane
+        await until(pilot, lambda: repo.session.display and not repo.diff_shown)
         await until(pilot, lambda: widest() > 78)
 
 

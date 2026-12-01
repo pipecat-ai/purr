@@ -130,9 +130,9 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `c` | Comment on the selected lines |
 | `r` | Reply to a comment |
 | `x` | Delete your comment, or drop one of the agent's |
-| `z` / `esc` | Full screen, or the conversation next to it |
+| `z` | Full screen, or the conversation next to it |
 | `shift+tab` | Go to the conversation |
-| `d` | Close the diff |
+| `d` / `esc` | Close the diff, back to where you were |
 
 The mouse works too: scroll anything, and click a line in the diff (`shift`+click selects).
 
