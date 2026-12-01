@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from purr.diff import mover
+from purr.diff import mark_unpushed, mover, parse
 from purr.git import GitError, GitRepos, Local, Unpushed, push_url
 from purr.models import PR, PRRef
 
@@ -451,6 +451,61 @@ async def test_the_diff_has_what_the_agent_committed(tmp_path, upstream):
     git(upstream, "commit", "-qm", "theirs")
     git(upstream, "checkout", "-q", "main")
     assert await repos.local(open_pr(7, git(upstream, "rev-parse", "feature"))) is None
+
+
+async def test_the_diff_marks_what_the_agent_changed(tmp_path, upstream):
+    """The lines the agent's commits added, and the base's they removed (not the PR)."""
+    (upstream / "keep.txt").write_text("k1\nk2\n")  # main's, which the PR keeps
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "keep")
+    git(upstream, "checkout", "-q", "feature")
+    git(upstream, "rebase", "-q", "main")
+    git(upstream, "update-ref", "refs/pull/7/head", "HEAD")
+    git(upstream, "checkout", "-q", "main")
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    head = git(upstream, "rev-parse", "feature")
+    pr = open_pr(7, head)
+    path = await repos.checkout(pr.ref, head)
+
+    (path / "a.txt").write_text("zero\ntwo\n")  # a line above the PR's
+    (path / "keep.txt").write_text("k2\n")  # one of main's, removed
+    git(path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "Fix")
+    local = await repos.local(pr)
+    assert local
+    diff = await repos.local_diff(pr, local)
+    assert diff
+    files = mark_unpushed(
+        parse(diff), await repos.moved(pr, local), await repos.pr_changes(pr, local)
+    )
+    lines = {(file.path, line.text): line.unpushed for file in files for line in file.lines}
+    assert lines[("a.txt", "+zero")] and lines[("keep.txt", "-k1")]
+    assert not lines[("a.txt", "+two")] and not lines[("a.txt", "-one")]  # the PR's
+
+
+async def test_dropping_what_the_agent_committed(tmp_path, upstream):
+    """Back on the PR's head: the commits kept, uncommitted changes stashed, and the agent
+    told once."""
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    ref = PRRef("a/b", 7)
+    head = git(upstream, "rev-parse", "feature")
+    path = await repos.checkout(ref, head)
+    assert await repos.drop(ref, head) is None  # nothing to drop
+    assert await repos.take_dropped(ref) is None
+
+    (path / "a.txt").write_text("fixed\n")
+    git(path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "Fix")
+    fix = git(path, "rev-parse", "HEAD")
+    (path / "a.txt").write_text("more\n")  # not committed
+    assert await repos.drop(ref, head) == fix
+    assert git(path, "rev-parse", "HEAD") == head
+    assert (path / "a.txt").read_text() == "two\n"
+    assert git(path, "rev-parse", f"refs/purr/dropped/7/{fix}") == fix
+    assert "dropped" in git(path, "stash", "list")
+    assert await repos.take_dropped(ref) == fix
+    assert await repos.take_dropped(ref) is None  # told once
+    # The next turn stays on the PR's head.
+    await repos.checkout(ref, head)
+    assert git(path, "rev-parse", "HEAD") == head
 
 
 async def test_pushing_the_commits_made_in_a_worktree(tmp_path, upstream):

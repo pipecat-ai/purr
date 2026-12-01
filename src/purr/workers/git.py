@@ -172,10 +172,13 @@ class GitWorker(BaseWorker):
             return None
         if (diff := await self._repos.local_diff(pr, local)) is None:
             return None
-        moved = await self._repos.moved(pr, local)
-        return PRDiff(
-            diff=diff[:MAX_DIFF_CHARS], unpushed=local.head, commits=local.commits, moved=moved
+        moved, pr_changes = await asyncio.gather(
+            self._repos.moved(pr, local), self._repos.pr_changes(pr, local)
         )
+        return PRDiff(
+            diff=diff[:MAX_DIFF_CHARS], unpushed=local.head, commits=local.commits, moved=moved,
+            pr_changes=pr_changes,
+        )  # fmt: skip
 
     @handles(GetFile)
     async def get_file(self, request: GetFile) -> FileText:

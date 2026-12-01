@@ -152,6 +152,9 @@ class FakeRepos:
     async def moved(self, pr, local):
         return getattr(self, "moves", {}).get(pr.ref, "")
 
+    async def pr_changes(self, pr, local):
+        return getattr(self, "pr_changed", {}).get(pr.ref, "")
+
     async def file_at(self, pr, path, commit=""):
         return getattr(self, "files", {}).get((pr.ref, path))
 
@@ -177,6 +180,18 @@ class FakeRepos:
         if isinstance(error := getattr(self, "push_error", None), Exception):
             raise error
         self.pushed = [*getattr(self, "pushed", []), (ref, commit, repo, branch, onto)]
+
+    async def drop(self, ref, onto):
+        """Records ``(ref, onto)`` in ``dropped``, to tell the agent (take_dropped);
+        ``drop_error`` raises."""
+        if isinstance(error := getattr(self, "drop_error", None), Exception):
+            raise error
+        self.dropped = [*getattr(self, "dropped", []), (ref, onto)]
+        self.to_tell = {**getattr(self, "to_tell", {}), ref: "d" * 40}
+        return "d" * 40
+
+    async def take_dropped(self, ref):
+        return getattr(self, "to_tell", {}).pop(ref, None)
 
     async def plugin(self, repo):
         if isinstance(error := getattr(self, "plugin_error", None), Exception):

@@ -69,6 +69,7 @@ from purr.review.agent import (
     ReviewCallbacks,
     describe_background,
     describe_tool_use,
+    dropped_note,
     quote_note,
     replies_note,
     rereview_prompt,
@@ -469,6 +470,8 @@ class ReviewWorker(BaseWorker):
             sent.set_aside = [action.description for action in await self._dismiss_pending(ref)]
             if sent.set_aside:
                 text = set_aside_note(sent.set_aside) + text
+            if dropped := await self._repos.take_dropped(ref):  # x on its push
+                text = dropped_note(dropped) + text
             if pr.replies:  # so it can help you answer them
                 text = replies_note(pr.replies) + text
         # You're waiting on this one: it doesn't queue behind reviews.

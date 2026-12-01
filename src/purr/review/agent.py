@@ -95,12 +95,14 @@ posted (drop a comment, reword one, change the verdict), call `propose_action`
 again with the whole updated proposal; it replaces the previous one. Same if
 your recommendation changes.
 
-When the user asks you to push changes to the PR: commit them here, on top of the
-PR's head (the worktree is detached there), then call `propose_action` with kind
-`push`. If they ask you to rebase it (or to squash or reword its commits), do that
-here: the push then replaces the branch's commits. Purr shows them which commits go
-to which branch, and pushes them if they approve, as long as nobody pushed to it
-since. Only propose a push when they ask for one, and never run `git push` yourself.
+When the user asks you to change the PR (a fix, a test): make the change here and
+commit it, on top of the PR's head (the worktree is detached there), then call
+`propose_action` with kind `push`. Nothing leaves this machine until they approve:
+Purr shows them your commits in the PR's diff, marked as not pushed yet, and pushes
+them if they approve, as long as nobody pushed to it since. If they dismiss it, Purr
+drops your commits. If they ask you to rebase the PR (or to squash or reword its
+commits), do that here too: the push then replaces the branch's commits. Never run
+`git push` yourself.
 """
 
 
@@ -111,6 +113,16 @@ def set_aside_note(proposals: list[str]) -> str:
         f"<purr-note>The user wrote instead of approving your proposal ({what}), so it was "
         "set aside. Answer them; then, if you still recommend posting something, call "
         "propose_action again, changed or as it was.</purr-note>\n\n"
+    )
+
+
+def dropped_note(commit: str) -> str:
+    """For the agent, ahead of your message: you dismissed the push it proposed, so Purr
+    dropped its commits, up to ``commit``."""
+    return (
+        f"<purr-note>The user dismissed the push you proposed, so Purr dropped your commits "
+        f"(up to {commit[:7]}): the worktree is back at the PR's head. Don't bring them back "
+        "unless the user asks for them.</purr-note>\n\n"
     )
 
 

@@ -31,12 +31,16 @@ class Palette:
     code: str  # Pygments' style, for code in descriptions and replies, and in the diff
     added: str  # behind a line the diff adds: green, faint
     removed: str  # behind one it removes: red, faint
+    unpushed: str  # behind one the agent changed, not pushed yet: blue, faint
+    unpushed_bar: str  # the bar beside it: blue
 
 
 # How much green, or red, goes into the background behind a changed line. Red more on a
 # dark background, or against a blue-green one (Solarized's) it comes out grey; on a
 # light one, that much is loud.
 ADDED_TINT, REMOVED_TINT, REMOVED_TINT_LIGHT = 0.2, 0.32, 0.2
+# And blue (the theme's primary color) behind a line the agent changed, not pushed yet.
+UNPUSHED_TINT = 0.3
 
 
 def _removed_tint(dark: bool) -> float:
@@ -58,6 +62,8 @@ def _solarized(background: str, *, dark: bool) -> Palette:
         code="solarized-dark" if dark else "solarized-light",
         added=_tint(background, GREEN, ADDED_TINT),
         removed=_tint(background, RED, _removed_tint(dark)),
+        unpushed=_tint(background, BLUE, UNPUSHED_TINT),
+        unpushed_bar=BLUE,
     )
 
 
@@ -101,7 +107,8 @@ def use(theme: str, variables: dict[str, str], *, dark: bool) -> None:
 def _from_theme(theme: str, variables: dict[str, str], *, dark: bool) -> Palette:
     """Purr's colors from a theme's: its text a little brighter (darker, when light), its
     primary color for numbers, its panel for boxes, its warning color for work, and its
-    background tinted with its success and error colors for the diff's lines."""
+    background tinted with its success and error colors for the diff's lines (with its
+    primary color for the agent's, not pushed yet)."""
     shade = 0.15 if dark else -0.15
     working = Color.parse(variables["warning"])
     return Palette(
@@ -113,6 +120,8 @@ def _from_theme(theme: str, variables: dict[str, str], *, dark: bool) -> Palette
         code=_CODE.get(theme, "github-dark" if dark else "default"),
         added=_tint(variables["background"], variables["success"], ADDED_TINT),
         removed=_tint(variables["background"], variables["error"], _removed_tint(dark)),
+        unpushed=_tint(variables["background"], variables["primary"], UNPUSHED_TINT),
+        unpushed_bar=Color.parse(variables["primary"]).hex6,
     )
 
 
