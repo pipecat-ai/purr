@@ -142,8 +142,11 @@ def test_the_merge_box_lists_checks_while_ci_runs():
     check = MergeCheck(
         head_sha="abc", base="main", method="merge", checks=checks, assignees=("me", "alice")
     )
-    readiness = MergeReadiness(check=check, blockers=[], concerns=concerns(check, "me"))
+    readiness = MergeReadiness(
+        check=check, blockers=[], concerns=concerns(check, "me"), email="me@work.example"
+    )
     shown = str(render_merge(pr, readiness, now=datetime(2026, 11, 25, 10, 2, 5, tzinfo=UTC)))
+    assert shown.startswith("Merge #7 into main as me@work.example?")
     # Too many to list: those that failed or still run, and how many more passed.
     assert "✗ Docs" in shown and "Tests  2m 5s" in shown and "✓ 12 more passed" in shown
     assert "Job 3" not in shown

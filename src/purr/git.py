@@ -211,6 +211,17 @@ class GitRepos:
     def worktree_path(self, ref: PRRef) -> Path:
         return self._root / "worktrees" / ref.repo / str(ref.number)
 
+    async def email(self, repo: str) -> str:
+        """Your email to git in the repo, as a commit there gets it: the repo's own
+        ``user.email`` (in Purr's clone), else your global one; "" if neither says."""
+        clone = self.clone_path(repo)
+        config = ("-C", str(clone), "config") if clone.exists() else ("config", "--global")
+        try:
+            output = await self._run("git", *config, "--get", "user.email")
+        except GitError:  # not set
+            return ""
+        return output.decode(errors="replace").strip()
+
     def _lock(self, repo: str) -> asyncio.Lock:
         """The repo's lock: git commands on one clone mustn't overlap (index and ref locks)."""
         return self._locks.setdefault(repo, asyncio.Lock())

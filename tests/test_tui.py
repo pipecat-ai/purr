@@ -1908,7 +1908,7 @@ async def test_merging_with_m_after_approving(tmp_path):
         await until(pilot, lambda: "Merging…" in working(app))
         await pilot.press("m")  # it's under way: m again does nothing
         github.merge_gate.set()
-        await until(pilot, lambda: app.purr._writer.merges == [(ref, "squash", "abc")])
+        await until(pilot, lambda: app.purr._writer.merges == [(ref, "squash", "abc", "")])
         await until(pilot, lambda: not working(app))
         assert len(app.purr._writer.merges) == 1
 

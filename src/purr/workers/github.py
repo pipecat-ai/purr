@@ -721,7 +721,13 @@ class GitHubWorker(BaseWorker):
         check = readiness.check
         try:
             # Only at that commit: GitHub refuses if the PR moved on meanwhile.
-            await self._writer.merge(request.pr, method=check.method, sha=check.head_sha)
+            await self._writer.merge(
+                request.pr,
+                node_id=check.node_id,
+                method=check.method,
+                sha=check.head_sha,
+                email=readiness.email,
+            )
         except ActionError as e:
             raise Failed(f"GitHub didn't merge it: {e}") from e
         await self._merged(request.pr)
@@ -743,7 +749,10 @@ class GitHubWorker(BaseWorker):
         approved = await self._store.approved_head(ref)
         me = await self._github.viewer_login()
         return MergeReadiness(
-            check=check, blockers=blockers(check, approved), concerns=concerns(check, me)
+            check=check,
+            blockers=blockers(check, approved),
+            concerns=concerns(check, me),
+            email=await self._repos.email(ref.repo) if self._repos else "",
         )
 
     async def _merged(self, ref: PRRef) -> None:

@@ -705,7 +705,7 @@ def _merge_fields(number: int) -> str:
     """What merging looks at. Whether a check is required depends on the PR's base."""
     required = f"isRequired(pullRequestNumber: {number})"
     return f"""
-        headRefOid baseRefName mergeable mergeStateStatus
+        id headRefOid baseRefName mergeable mergeStateStatus
         baseRepository {{ viewerDefaultMergeMethod }}
         assignees(first: 20) {{ nodes {{ login }} }}
         latestOpinionatedReviews(first: 20) {{ nodes {{ author {{ login }} state }} }}
@@ -793,6 +793,7 @@ def _merge_check(pr: dict) -> MergeCheck:
         assignees=tuple(a["login"] for a in _nodes(pr.get("assignees"))),
         reviews=tuple(reviews),
         waiting=tuple(waiting),
+        node_id=pr.get("id") or "",
     )
 
 

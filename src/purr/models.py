@@ -299,6 +299,7 @@ class MergeCheck:
     ``UNSTABLE``, ...). ``method`` is your default in its repo (merge, squash or
     rebase), what GitHub's own page picks for you. ``reviews`` is each reviewer's
     latest approval or change request (``APPROVED``, ``CHANGES_REQUESTED``).
+    ``node_id`` is the PR's id in GitHub's GraphQL API, which merges it.
     """
 
     head_sha: str
@@ -310,6 +311,7 @@ class MergeCheck:
     assignees: tuple[str, ...] = ()
     reviews: tuple[tuple[str, str], ...] = ()  # (login, state)
     waiting: tuple[WaitingRun, ...] = ()  # workflows that haven't run: approve them
+    node_id: str = ""
 
 
 @dataclass

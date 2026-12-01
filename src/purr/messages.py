@@ -260,11 +260,14 @@ class DismissReplies(Request[Done]):
 
 @dataclass(kw_only=True)
 class MergeReadiness:
-    """Where a PR stands for merging, fresh from GitHub (see :mod:`purr.merging`)."""
+    """Where a PR stands for merging, fresh from GitHub (see :mod:`purr.merging`), and the
+    email the merge goes out with: yours to git in the repo ("" if git has none, and
+    GitHub picks)."""
 
     check: MergeCheck
     blockers: list[str]  # no merging past these
     concerns: list[str]  # merging anyway is your call
+    email: str = ""
 
 
 @dataclass(kw_only=True)
