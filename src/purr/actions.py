@@ -47,7 +47,9 @@ class GitHubWriter(Protocol):
 
     async def delete_comment(self, comment_id: str, *, on_line: bool) -> None: ...
 
-    async def merge(self, ref: PRRef, *, method: str, sha: str) -> None: ...
+    async def merge(
+        self, ref: PRRef, *, node_id: str, method: str, sha: str, email: str = ""
+    ) -> None: ...
 
     async def approve_run(self, repo: str, run_id: int) -> None: ...
 
@@ -171,6 +173,12 @@ _DELETE = {
     " { clientMutationId } }",
     False: "mutation($id: ID!) { deleteIssueComment(input: {id: $id}) { clientMutationId } }",
 }
+# A merge, only at the head you approved ($sha), as $email (none: GitHub picks).
+_MERGE = (
+    "mutation($id: ID!, $method: PullRequestMergeMethod!, $sha: GitObjectID!, $email: String)"
+    " { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method,"
+    " expectedHeadOid: $sha, authorEmail: $email}) { pullRequest { url } } }"
+)
 
 
 class GhWriter:
@@ -231,10 +239,14 @@ class GhWriter:
             args += ["-f", f"{name}={value}"]
         return json.loads(await self._run(*args) or "{}").get("data") or {}
 
-    async def merge(self, ref: PRRef, *, method: str, sha: str) -> None:
-        """Merge the PR (``method``: merge, squash or rebase), only if its head is ``sha``."""
-        request = {"merge_method": method, "sha": sha}
-        await self._api(f"repos/{ref.repo}/pulls/{ref.number}/merge", request, http="PUT")
+    async def merge(
+        self, ref: PRRef, *, node_id: str, method: str, sha: str, email: str = ""
+    ) -> None:
+        """Merge the PR (``node_id``: its GraphQL id; ``method``: merge, squash or rebase),
+        only if its head is ``sha``, with ``email`` as the merge's (none: GitHub uses your
+        account's primary email). GitHub's REST API can't say which email."""
+        by = {"email": email} if email else {}
+        await self._mutation(_MERGE, id=node_id, method=method.upper(), sha=sha, **by)
 
     async def approve_run(self, repo: str, run_id: int) -> None:
         """Let a workflow run GitHub holds for approval go ahead (a fork's PR, by a

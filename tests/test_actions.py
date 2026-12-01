@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from pipecat.workers.base_worker import BaseWorker
@@ -343,7 +344,8 @@ case "$*" in
   *pulls/1/reviews*) cat >"$0.in"; echo '{"html_url": "https://github.com/a/b/pull/1#r1"}' ;;
   *pulls/2/reviews*) echo '{"message": "Unprocessable Entity", "errors": ["Line is wrong"]}'
     echo 'gh: Unprocessable Entity (HTTP 422)' >&2; exit 1 ;;
-  *pulls/2/merge*) echo 'error connecting to api.github.com' >&2; exit 1 ;;
+  *mergePullRequest*) printf '%s\n' "$@" >"$0.merge"
+    echo '{"data": {"mergePullRequest": {"pullRequest": {"url": "u"}}}}' ;;
   *addPullRequestReviewThreadReply*)
     echo '{"data": {"addPullRequestReviewThreadReply": {"comment": {"url": "u1"}}}}' ;;
   *updateIssueComment*) echo '{"data": null, "errors": [{"message": "Not yours"}]}'
@@ -370,8 +372,16 @@ async def test_writing_to_github_through_gh(tmp_path):
     assert json.loads((tmp_path / "gh.in").read_text()) == review
     with pytest.raises(ActionError, match="^Unprocessable Entity Line is wrong$"):
         await writer.submit_review(PRRef("a/b", 2), **review)
-    with pytest.raises(ActionError, match="^error connecting to api.github.com$"):
-        await writer.merge(PRRef("a/b", 2), method="squash", sha="abc")
+
+    # A merge says which email it goes out with (REST can't): none, and GitHub picks.
+    def merged() -> list[str]:
+        return [a for a in (tmp_path / "gh.merge").read_text().split("\n") if "=" in a]
+
+    merge = {"node_id": "PR_2", "method": "squash", "sha": "abc"}
+    await writer.merge(PRRef("a/b", 2), **merge, email="me@work.example")
+    assert merged()[1:] == ["id=PR_2", "method=SQUASH", "sha=abc", "email=me@work.example"]
+    await writer.merge(PRRef("a/b", 2), **merge)
+    assert merged()[1:] == ["id=PR_2", "method=SQUASH", "sha=abc"]
     assert await writer.reply_to_thread("T1", "Done") == "u1"
     with pytest.raises(ActionError, match="^gh: Not yours$"):
         await writer.edit_pr_comment("IC1", "Better")
@@ -428,7 +438,9 @@ async def approved():
         github = FakeGitHub()
         writer = FakeWriter(github)  # what it posts is on GitHub
         github.merge_checks[REF] = READY
-        worker = GitHubWorker(store=store, github=github, writer=writer, interval=3600)
+        repos = FakeRepos(Path())
+        repos.emails = {REF.repo: "me@work.example"}  # yours to git there
+        worker = GitHubWorker(store=store, github=github, writer=writer, repos=repos, interval=3600)
         client = BaseWorker("client")
         runner = WorkerRunner(handle_sigint=False)
         await runner.add_workers(worker, client)
@@ -458,6 +470,7 @@ async def test_merging_is_your_final_decision(approved):
     readiness = await request(client, CheckMerge(pr=REF), timeout=5)
     assert readiness.blockers == []
     assert readiness.concerns == ["docs/readthedocs failed", "alice hasn't approved"]
+    assert readiness.email == "me@work.example"
 
     # Something new came up after you looked: nothing's merged, you look again.
     github.merge_checks[REF] = replace(
@@ -467,11 +480,12 @@ async def test_merging_is_your_final_decision(approved):
     assert not merged.merged and merged.readiness.concerns[0] == "Unit Tests failed"
     assert writer.merges == []
 
-    # You decide past what you saw: merged, your way, at the commit you approved.
+    # You decide past what you saw: merged, your way, at the commit you approved, with
+    # your email to git in the repo.
     seen = merged.readiness.concerns
     merged = await request(client, MergePR(pr=REF, seen=seen), timeout=5)
     assert merged == Merged(merged=True, method="squash")
-    assert writer.merges == [(REF, "squash", "abc")]
+    assert writer.merges == [(REF, "squash", "abc", "me@work.example")]
     assert (await store.get_pr(REF)).gh_state == GHState.MERGED
     with pytest.raises(NotFound, match="isn't open"):
         await request(client, CheckMerge(pr=REF), timeout=5)

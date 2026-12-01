@@ -28,7 +28,10 @@ def render_merge(pr: PR, readiness: MergeReadiness, now: datetime | None = None)
         return text
     check = readiness.check
     verb = _MERGE_VERBS.get(check.method, "Merge")
-    text = Text(f"{verb} #{pr.number} into {check.base}?", style="bold")
+    text = Text(f"{verb} #{pr.number} into {check.base}", style="bold")
+    if readiness.email:  # yours to git in the repo
+        text.append(" as ", style="bold").append(readiness.email)
+    text.append("?", style="bold")
     text.append(f"\n  ✓ you approved it at {check.head_sha[:7]}", style="green")
     concerns = readiness.concerns
     if settling(readiness):

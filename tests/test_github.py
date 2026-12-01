@@ -516,6 +516,7 @@ async def test_merge_check():
                 suite("QUEUED", None, 0),
             ]
             pr = {
+                "id": "PR_kwDO7",
                 "headRefOid": "abc",
                 "baseRefName": "main",
                 "mergeable": "MERGEABLE",
@@ -562,4 +563,5 @@ async def test_merge_check():
         assignees=("me", "alice"),
         reviews=(("me", "APPROVED"),),
         waiting=(WaitingRun(11, "tests"),),
+        node_id="PR_kwDO7",  # what merges it
     )

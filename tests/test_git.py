@@ -590,3 +590,20 @@ def test_pushing_to_a_fork_goes_the_way_the_clone_came():
     assert push_url("/tmp/upstream", "a/b", "a/b") == "/tmp/upstream"  # the PR's own repo
     with pytest.raises(GitError):
         push_url("/tmp/upstream", "a/b", "c/b")
+
+
+async def test_your_email_to_git_in_a_repo(tmp_path, upstream, monkeypatch):
+    """What a merge goes out with: the repo's own user.email (in Purr's clone), else your
+    global one, as git gives a commit there."""
+    home = tmp_path / "gitconfig"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    assert await repos.email("a/b") == ""  # git doesn't say: GitHub picks
+
+    home.write_text("[user]\n\temail = me@home.example\n")
+    assert await repos.email("a/b") == "me@home.example"  # not cloned yet
+    await repos.checkout(PRRef("a/b", 7), git(upstream, "rev-parse", "refs/pull/7/head"))
+    assert await repos.email("a/b") == "me@home.example"
+    git(repos.clone_path("a/b"), "config", "user.email", "me@work.example")
+    assert await repos.email("a/b") == "me@work.example"

@@ -139,6 +139,10 @@ class FakeRepos:
     async def guidelines(self, repo):
         return getattr(self, "repo_guidelines", "")
 
+    async def email(self, repo):
+        """From ``emails``: repo -> your email to git there."""
+        return getattr(self, "emails", {}).get(repo, "")
+
     async def sync(self, repo, prs):
         self.synced = [*getattr(self, "synced", []), (repo, [pr.number for pr in prs])]
 
@@ -344,7 +348,7 @@ class FakeWriter:
         self.reviews: list[dict] = []
         self.assigned: list = []
         self.replies: list[tuple[str, str]] = []
-        self.merges: list[tuple] = []  # (ref, method, sha)
+        self.merges: list[tuple] = []  # (ref, method, sha, email)
         self.fail_with: list[str] = []  # errors to raise, one per call, before succeeding
         self.fail_replies = False
         self.line_comments: list[tuple] = []  # (ref, comment, commit_id)
@@ -376,12 +380,12 @@ class FakeWriter:
                     comment["body"] = body
         return f"https://github.com/comment/{comment_id}"
 
-    async def merge(self, ref, *, method, sha):
+    async def merge(self, ref, *, node_id, method, sha, email=""):
         from purr.actions import ActionError
 
         if self.fail_with:
             raise ActionError(self.fail_with.pop(0))
-        self.merges.append((ref, method, sha))
+        self.merges.append((ref, method, sha, email))
 
     async def approve_run(self, repo, run_id):
         """As GitHub does: the run starts, so the merge check has it running."""
