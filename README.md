@@ -88,7 +88,7 @@ proposes a push. Nothing goes to GitHub until you say so:
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |
-| The merge box (`m` again merges) | Run the CI that GitHub holds for approval | Close it |
+| The merge box (`m` again merges) | Run the CI that GitHub holds for approval, or have the agent rebase a PR with conflicts | Close it |
 
 ## ⌨️ Keys
 

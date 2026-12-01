@@ -55,7 +55,7 @@ from purr.tui.commands import (
 from purr.tui.entries import proposal_in, render_entry, short
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
-from purr.tui.merge_box import SPIN_SECONDS, can_run_ci, render_merge, settling
+from purr.tui.merge_box import SPIN_SECONDS, can_rebase, can_run_ci, render_merge, settling
 from purr.tui.overview import details_line, render_overview
 from purr.tui.prompt import HistorySearchScreen, PromptArea
 from purr.tui.theme import palette, theme_names
@@ -133,14 +133,16 @@ class SessionState:
 
     def a_does(self) -> str:
         """What a does now, as its key says it ("" for nothing): allow what the agent asks,
-        run the CI the merge box says GitHub holds, do what the agent proposes, or post
-        your comments."""
+        run the CI the merge box says GitHub holds, ask the agent to rebase the PR as it
+        offers, do what the agent proposes, or post your comments."""
         if self.ask:
             return "Allow once"
         if self.doing or self.progress:  # being done, or the agent's still at it: wait
             return ""
         if can_run_ci(self.merge):
             return "Run CI"
+        if can_rebase(self.merge):
+            return "Rebase"
         if self.actions:  # what the agent proposes (the oldest)
             return A_DOES[self.actions[0].kind]
         if self.mine:
@@ -916,20 +918,22 @@ class PRSession(Vertical):
             except PurrError as e:
                 self.notify(str(e), severity="warning")
             return
-        quote = self._quoted(text)
+        if await self.write(pr, text, quote=self._quoted(text)):
+            self.state(pr).quote = None
+            event.prompt.clear()
+            event.prompt.remember(text)
+
+    async def write(self, pr: PR, text: str, *, quote: Quote | None = None) -> bool:
+        """Send the PR's agent what you wrote (or what a wrote for you: a rebase), and show
+        it in the thread. Returns whether it went."""
         try:
-            request = SendMessage(pr=pr.ref, text=text, quote=quote)
-            sent = await self.purr_app.bus.request(request)
+            sent = await self.purr_app.bus.request(SendMessage(pr=pr.ref, text=text, quote=quote))
         except PurrError as e:
             self.notify(str(e), severity="warning")
-            return
+            return False
         # The PR you wrote to, even if you've gone on to another meanwhile (ctrl+n).
         self._on_its_way(pr)
-        state = self.state(pr)
-        state.quote = None
-        state.merge = None  # you moved on from where it stood for merging: m asks again
-        event.prompt.clear()
-        event.prompt.remember(text)
+        self.state(pr).merge = None  # you moved on from where it stood for merging: m asks again
         ref = str(pr.ref)
         for proposal in sent.set_aside:
             self.append(ref, {"kind": "set_aside", "text": proposal})
@@ -937,3 +941,4 @@ class PRSession(Vertical):
             self.append(ref, {"kind": "news", "text": ", ".join(sent.news)})
         if not sent.answered:  # if it did, it shows under the call it said no to
             self.append(ref, {"kind": "user", "text": text})
+        return True

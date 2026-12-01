@@ -282,6 +282,15 @@ def set_aside_in(message: str) -> list[str]:
     return re.findall(r"“(.+?)”", aside.group(0)) if aside else []
 
 
+def rebase_request(base: str) -> str:
+    """What a on the merge box writes to the agent for you, when the PR has conflicts with
+    its base: it shows in the thread as yours."""
+    return (
+        f"Rebase the PR on {base}: it has conflicts with it. Fix them, run the tests, and "
+        "propose the push. If it isn't clear how to fix one, ask me."
+    )
+
+
 RESUME_PROMPT = (
     "Purr was restarted while you were reviewing. Continue where you left off, "
     "and finish by calling submit_review and propose_action."

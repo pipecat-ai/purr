@@ -521,6 +521,9 @@ async def test_merge_check():
                 "baseRefName": "main",
                 "mergeable": "MERGEABLE",
                 "mergeStateStatus": "UNSTABLE",
+                "isCrossRepository": True,
+                "maintainerCanModify": True,
+                "headRepository": {"nameWithOwner": "eric7h/b"},
                 "baseRepository": {"viewerDefaultMergeMethod": "SQUASH"},
                 "assignees": {"nodes": [{"login": "me"}, {"login": "alice"}]},
                 "latestOpinionatedReviews": {
@@ -546,6 +549,7 @@ async def test_merge_check():
         method="squash",
         mergeable="MERGEABLE",
         merge_state="UNSTABLE",
+        pushable=True,  # a fork, whose author lets maintainers push to it
         checks=(
             # When each started and finished, to say how long it took (or has, so far).
             Check(
@@ -565,3 +569,16 @@ async def test_merge_check():
         waiting=(WaitingRun(11, "tests"),),
         node_id="PR_kwDO7",  # what merges it
     )
+
+
+def test_whether_a_prs_branch_takes_your_pushes():
+    """A rebase can go to a branch in the repo, or a fork whose author allows it."""
+    from purr.github import _pushable
+
+    fork = {"nameWithOwner": "eric7h/pipecat"}
+    assert _pushable({"isCrossRepository": False, "headRepository": {"nameWithOwner": "a/b"}})
+    assert _pushable(
+        {"isCrossRepository": True, "maintainerCanModify": True, "headRepository": fork}
+    )
+    assert not _pushable({"isCrossRepository": True, "headRepository": fork})
+    assert not _pushable({"isCrossRepository": True, "headRepository": None})  # fork's gone

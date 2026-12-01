@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from rich.text import Text
 
-from purr.merging import WORKING_OUT, check_concerns, working_out
+from purr.merging import WORKING_OUT, check_concerns, conflicts, working_out
 from purr.messages import MergeReadiness
 from purr.models import PR, Check, CheckState, MergeCheck
 from purr.tui.working import elapsed_text
@@ -20,12 +20,7 @@ def render_merge(pr: PR, readiness: MergeReadiness, now: datetime | None = None)
     While it waits on GitHub (see settling), each check, as GitHub's page lists them, and
     whether GitHub is still working out if it can be merged."""
     if readiness.blockers:
-        text = Text(f"Can't merge #{pr.number} yet:", style="bold")
-        for blocker in readiness.blockers:
-            text.append(f"\n  ✗ {blocker}", style="red")
-        text.append("\n[m] check again", style="bold")
-        text.append("   [x] close", style="dim")
-        return text
+        return _blocked(pr, readiness)
     check = readiness.check
     verb = _MERGE_VERBS.get(check.method, "Merge")
     text = Text(f"{verb} #{pr.number} into {check.base}", style="bold")
@@ -47,6 +42,22 @@ def render_merge(pr: PR, readiness: MergeReadiness, now: datetime | None = None)
         text.append("[a] approve and run CI   ", style="bold")
     text.append("[m] merge anyway" if readiness.concerns else "[m] merge", style="bold")
     text.append("   [x] leave it", style="dim")
+    return text
+
+
+def _blocked(pr: PR, readiness: MergeReadiness) -> Text:
+    """What stops the merge. With conflicts, a has the agent rebase it, if it can; else m
+    checks again, once the author's dealt with it."""
+    text = Text(f"Can't merge #{pr.number} yet:", style="bold")
+    for blocker in readiness.blockers:
+        text.append(f"\n  ✗ {blocker}", style="red")
+    if conflicts(readiness.check) and not readiness.check.pushable:
+        text.append("\n  Its branch doesn't take your pushes: ask its author to rebase it")
+    if readiness.rebase:
+        text.append("\n[a] rebase it", style="bold").append("   [x] close", style="dim")
+        text.append("   the agent rebases it, and you see the push first", style="dim")
+    else:
+        text.append("\n[m] check again", style="bold").append("   [x] close", style="dim")
     return text
 
 
@@ -78,6 +89,11 @@ def can_run_ci(merge: MergeReadiness | None) -> bool:
     """The merge box offers to approve the workflows GitHub holds (a): nothing blocks the
     merge, and some wait."""
     return bool(merge and not merge.blockers and merge.check.waiting)
+
+
+def can_rebase(merge: MergeReadiness | None) -> bool:
+    """The merge box offers to have the agent rebase the PR (a): see MergeReadiness.rebase."""
+    return bool(merge and merge.rebase)
 
 
 def _spinner() -> str:

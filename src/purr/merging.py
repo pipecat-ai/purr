@@ -5,7 +5,8 @@ merges. Approving and merging are apart on purpose: someone else may be
 reviewing it too, and you may want them to approve as well.
 
 - **Blockers** stop a merge: you haven't approved it (on GitHub or here), it has
-  commits since you did (approve again), it has conflicts, it's a draft.
+  commits since you did (approve again), it has conflicts (``a`` in the merge box
+  asks the agent to rebase it), it's a draft.
 - **Concerns** are for you to weigh: checks that failed or are still running (a
   docs build failing needn't hold it up), workflows GitHub holds till someone
   approves them (CI hasn't run), assignees who haven't approved, a
@@ -23,11 +24,16 @@ def blockers(check: MergeCheck, approved_head: str | None) -> list[str]:
         found.append("You haven't approved it")
     elif check.head_sha != approved_head:
         found.append("It has new commits since you approved it: approve again first")
-    if check.mergeable == "CONFLICTING" or check.merge_state == "DIRTY":
+    if conflicts(check):
         found.append(f"It has conflicts with {check.base}")
     if check.merge_state == "DRAFT":
         found.append("It's a draft")
     return found
+
+
+def conflicts(check: MergeCheck) -> bool:
+    """GitHub says it has conflicts with its base: it can't merge till it's rebased."""
+    return check.mergeable == "CONFLICTING" or check.merge_state == "DIRTY"
 
 
 def concerns(check: MergeCheck, me: str) -> list[str]:

@@ -706,6 +706,7 @@ def _merge_fields(number: int) -> str:
     required = f"isRequired(pullRequestNumber: {number})"
     return f"""
         id headRefOid baseRefName mergeable mergeStateStatus
+        isCrossRepository maintainerCanModify headRepository {{ nameWithOwner }}
         baseRepository {{ viewerDefaultMergeMethod }}
         assignees(first: 20) {{ nodes {{ login }} }}
         latestOpinionatedReviews(first: 20) {{ nodes {{ author {{ login }} state }} }}
@@ -794,7 +795,16 @@ def _merge_check(pr: dict) -> MergeCheck:
         reviews=tuple(reviews),
         waiting=tuple(waiting),
         node_id=pr.get("id") or "",
+        pushable=_pushable(pr),
     )
+
+
+def _pushable(pr: dict) -> bool:
+    """Its branch takes the base repo's maintainers' pushes: it's in the repo, or the author
+    lets them push to their fork. Not if the fork's gone."""
+    if not pr.get("headRepository"):
+        return False
+    return not pr.get("isCrossRepository") or bool(pr.get("maintainerCanModify"))
 
 
 def _ci(head: dict) -> str | None:
