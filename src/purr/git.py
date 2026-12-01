@@ -694,6 +694,18 @@ class GitRepos:
         except GitError:
             return ""
 
+    async def same_base(self, pr: PR, local: Local) -> bool:
+        """Whether the PR's diff with what's ``local`` (see local_diff) starts where its diff
+        on GitHub does, so the base's lines are numbered as there: not after a rebase, or
+        a merge of the base's latest. False if git can't tell."""
+        clone, base = self.clone_path(pr.repo), _base_ref(pr.base)
+        try:
+            here = await self._git(clone, "merge-base", base, local.head)
+            there = await self._git(clone, "merge-base", base, pr.head_sha)
+        except GitError:
+            return False
+        return here == there
+
     async def diff(self, pr: PR) -> str | None:
         """The PR's diff from the clone; None if the clone doesn't have it (yet)."""
         clone = self.clone_path(pr.repo)

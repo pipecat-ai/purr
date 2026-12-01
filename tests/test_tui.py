@@ -2447,7 +2447,7 @@ async def test_a_reload_the_store_answers_after_quitting_draws_nothing(tmp_path)
 async def test_the_diff_follows_what_the_agent_commits(tmp_path):
     from purr.git import Local
     from purr.messages import SendMessage
-    from purr.tui.diffview import DiffView
+    from purr.tui.diffview import CommentScreen, DiffView
 
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(7, title="Fix the bus", head_sha="abc")]
@@ -2492,10 +2492,20 @@ async def test_the_diff_follows_what_the_agent_commits(tmp_path):
         await pilot.press("u")
         await until(pilot, lambda: "+b" in lines())
         assert repo.diff.border_title == "Diff #7 · with 1 commit not pushed yet"
-        # GitHub takes comments only on lines it has: not those, till they're pushed.
-        view.to_file("bus.py")
+
+        # GitHub takes comments only on lines it has: not the agent's, till they're pushed;
+        # the PR's own, yes.
+        def to_line(text: str) -> None:
+            view._go(next(i for i, r in enumerate(view._rows) if r.line and r.line.text == text))
+
+        to_line("+newer")
         await pilot.press("c")
-        await until(pilot, lambda: any("aren't pushed" in n.message for n in app._notifications))
+        await until(pilot, lambda: any("not pushed yet" in n.message for n in app._notifications))
+        view.toggle(next(i for i, file in enumerate(view.files) if file.path == "other.py"))
+        to_line("+b")
+        await pilot.press("c")
+        await until(pilot, lambda: isinstance(app.screen, CommentScreen))
+        await pilot.press("escape")
 
         # Pushed (or dropped): the PR as on GitHub again.
         repos.locals = {}
