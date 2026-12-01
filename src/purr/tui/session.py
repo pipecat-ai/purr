@@ -52,7 +52,7 @@ from purr.tui.commands import (
     render_help,
     suggestions,
 )
-from purr.tui.entries import render_entry, short
+from purr.tui.entries import proposal_in, render_entry, short
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
 from purr.tui.merge_box import SPIN_SECONDS, can_run_ci, render_merge, settling
@@ -456,6 +456,7 @@ class PRSession(Vertical):
         self._suggested: list[Command] = []
         self._drawn: PRRef | None = None  # the PR whose transcript is on screen
         self._wrote = False  # anything in the transcript yet (for the blank lines)
+        self._proposed: dict | None = None  # the last proposal in it, as written
 
     # -- Slash commands (see purr.tui.commands) ----------------------------------------
 
@@ -647,6 +648,7 @@ class PRSession(Vertical):
         log = self.query_one(RichLog)
         place = log.scroll_y / log.max_scroll_y if log.max_scroll_y else 1.0
         log.clear()
+        self._proposed = None
         overview = render_overview(self.purr_app.details.get(self.pr), state.details_error)
         log.write(overview, scroll_end=False)
         self._wrote = True
@@ -690,10 +692,15 @@ class PRSession(Vertical):
     def _write(self, entry: dict) -> None:
         """One transcript entry, a blank line apart from the one before it.
 
-        Like Claude Code, a tool call and its result are one step: no line between.
+        Like Claude Code, a tool call and its result are one step: no line between. A
+        proposal that posts just what the last one would is a line (see render_entry).
         """
         app = self.purr_app
-        if (renderable := render_entry(entry, full_thinking=app.full_thinking)) is None:
+        before = self._proposed
+        if (proposed := proposal_in(entry)) is not None:
+            self._proposed = proposed
+        renderable = render_entry(entry, full_thinking=app.full_thinking, proposed=before)
+        if renderable is None:
             return
         log = self.query_one(RichLog)
         if self._wrote and entry.get("kind") != "tool_result":

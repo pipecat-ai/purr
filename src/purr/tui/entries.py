@@ -71,6 +71,32 @@ def render_proposal(proposal: dict) -> RenderableType:
     return Group(*parts)
 
 
+def proposal_in(entry: dict) -> dict | None:
+    """What a transcript entry proposes, if it's the agent proposing something."""
+    if entry.get("kind") != "tool_use" or entry.get("agent"):
+        return None
+    if entry.get("name") != PURR_TOOL_PREFIX + PROPOSE_ACTION:
+        return None
+    return entry.get("input") or {}
+
+
+def _posts_the_same(proposal: dict, before: dict | None) -> bool:
+    """Whether approving a proposal posts just what approving the one before it would,
+    whatever each says it is. A push never does: it pushes the commits there are then."""
+    if before is None or proposal.get("kind") == "push":
+        return False
+    return _posted(proposal) == _posted(before)
+
+
+def _posted(proposal: dict) -> tuple:
+    return (
+        proposal.get("kind"),
+        str(proposal.get("body") or "").strip(),
+        proposal.get("comments") or [],
+        proposal.get("replies") or [],
+    )
+
+
 def _commit(commit: dict) -> Text:
     """A commit a push would send: ``• e0b9581  Handle a digit after the degree sign``."""
     line = Text("• ")
@@ -84,19 +110,23 @@ class _RenderOptions:
     """What the renderers are told besides the entry."""
 
     full_thinking: bool  # thoughts in full, rather than a line each
+    proposed: dict | None  # the last proposal shown before this entry
 
 
-def render_entry(entry: dict, *, full_thinking: bool = False) -> RenderableType | None:
+def render_entry(
+    entry: dict, *, full_thinking: bool = False, proposed: dict | None = None
+) -> RenderableType | None:
     """A transcript entry as Claude Code would show it.
 
     Subagents' own steps aren't shown, only the call that started each one and
     what it came back with (they're recorded all the same). Each thought is a
-    line, unless ``full_thinking``.
+    line, unless ``full_thinking``. A proposal that posts just what ``proposed``
+    (the last one shown) would is a line too: it's above in full.
     """
     if entry.get("agent"):
         return None
     render = _RENDERERS.get(entry.get("kind"))
-    return render(entry, _RenderOptions(full_thinking)) if render else None
+    return render(entry, _RenderOptions(full_thinking, proposed)) if render else None
 
 
 def _render_text(entry: dict, options: _RenderOptions) -> RenderableType:
@@ -145,12 +175,20 @@ def _render_tool_use(entry: dict, options: _RenderOptions) -> RenderableType:
     if name == PURR_TOOL_PREFIX + SUBMIT_REVIEW:
         return _bullet(_render_submitted_review(tool_input), style="bold green")
     if name == PURR_TOOL_PREFIX + PROPOSE_ACTION:
-        return _bullet(render_proposal(tool_input), style="magenta")
+        return _bullet(_render_proposed(tool_input, options.proposed), style="magenta")
     line = Text(name.removeprefix(PURR_TOOL_PREFIX), style="bold")
     target = next((tool_input[key] for key in _TOOL_TARGETS if tool_input.get(key)), "")
     if target:
         line.append(f"({short(str(target))})", style="dim")
     return _bullet(line, style="green")
+
+
+def _render_proposed(proposal: dict, before: dict | None) -> RenderableType:
+    """A proposal in full, or a line if it posts just what the one before it would."""
+    if not _posts_the_same(proposal, before):
+        return render_proposal(proposal)
+    what = proposal.get("description", "")
+    return Text(f"Proposed again, unchanged: {what}", style="bold magenta")
 
 
 def _render_submitted_review(review: dict) -> Group:
