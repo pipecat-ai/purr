@@ -19,7 +19,7 @@ from typing import ClassVar, Literal
 from pipecat.bus import BusDataMessage, BusMessage
 
 from purr.jobs import Done, Request
-from purr.models import Depth, MergeCheck, PRDetails, PRRef, Quote, ReviewPlan
+from purr.models import Depth, MergeCheck, PRDetails, PRRef, Quote, Remark, ReviewPlan
 from purr.review.skills import RepoSkill, Skill
 
 # Worker names (bus addresses).
@@ -448,6 +448,7 @@ class MessageSent:
     answered: bool = False  # it answered the agent's permission request: a no
     set_aside: list[str] = field(default_factory=list)  # the proposals it set aside
     while_working: bool = False  # the agent takes it up at its next step
+    news: list[str] = field(default_factory=list)  # who said something new on GitHub: told it
 
 
 @dataclass(kw_only=True)
@@ -698,6 +699,17 @@ class ReviewStopped(PurrEvent):
     kind: ClassVar[str] = "review.stopped"
     pr: str
     dropped: bool = False
+
+
+@dataclass(kw_only=True)
+class SaidOnGitHub(PurrEvent):
+    """Everything said on a PR Purr follows, as the last poll read it (only when it
+    changed): for its agent, what's new since it last looked."""
+
+    kind: ClassVar[str] = "github.said"
+    recorded: ClassVar[bool] = False
+    pr: str
+    said: list[Remark]
 
 
 @dataclass(kw_only=True)

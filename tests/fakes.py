@@ -109,10 +109,14 @@ class FakeGitHub:
     async def standing(self, refs):
         refs = list(refs)
         self.standing_calls.append(refs)
+        said = getattr(self, "said", {})  # PRRef -> [Remark]: everything said on it
         return {
-            ref: Standing(list(self.conversations.get(ref, [])), self.verdicts.get(ref))
+            ref: Standing(
+                list(self.conversations.get(ref, [])), self.verdicts.get(ref),
+                list(said.get(ref, [])),
+            )
             for ref in refs
-        }
+        }  # fmt: skip
 
     async def review_threads(self, ref):
         return list(getattr(self, "threads", []))

@@ -347,6 +347,25 @@ def review(login: str, at: str, state: str = "COMMENTED", body: str = "") -> dic
     return {"author": {"login": login}, "submittedAt": at, "state": state, "body": body}
 
 
+def test_everything_said_on_a_pr():
+    """For the agent: by anyone, bots too, oldest first; a review only if it says something."""
+    from purr.github import said_on
+    from purr.models import Remark
+
+    pr = conversation(
+        comments=[said("alice", "t3"), said("Me", "t1"), said("codecov", "t6", bot=True)],
+        reviews=[review("bob", "t2", "APPROVED", "Ship it"), review("bob", "t4")],
+        threads=[("bus.py", 42, [said("carol", "t5", "Race")])],
+    )
+    assert said_on("me", pr) == [
+        Remark("Me", "Me at t1", "t1", yours=True),
+        Remark("bob", "Ship it", "t2", review="APPROVED"),
+        Remark("alice", "alice at t3", "t3"),
+        Remark("carol", "Race", "t5", "bus.py:42"),
+        Remark("codecov", "codecov at t6", "t6"),
+    ]
+
+
 def test_replies_to_you_since_your_last_word():
     pr = conversation(
         comments=[

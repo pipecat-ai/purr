@@ -302,6 +302,94 @@ async def test_the_agent_is_told_its_commits_were_dropped(make):
     assert "dropped" not in s.agent.runs[2]["prompt"]
 
 
+async def test_whats_new_on_github_goes_to_the_agent_once(make):
+    """What's said on GitHub after the agent last looked: with what you write next, or
+    while it works, at its next step. Once."""
+    from datetime import UTC, datetime
+
+    from purr.messages import SaidOnGitHub
+    from purr.models import Remark
+
+    def now() -> str:
+        return datetime.now(UTC).isoformat()
+
+    def said(*remarks) -> SaidOnGitHub:
+        return SaidOnGitHub(source="github", pr=str(REF), said=list(remarks))
+
+    s = await make()
+    reviews = s.runner.get_worker(REVIEW_WORKER)
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: REF not in reviews.running)  # it looked, in its review
+    alice = Remark("alice", "Is this thread-safe?", now())
+    await s.client.send_bus_message(said(alice))
+    sent = await s.client.request(SendMessage(pr=REF, text="Thoughts?"))
+    assert sent.news == ["alice"]
+    await eventually(lambda: len(s.agent.runs) == 2)
+    assert "(from alice)" in s.agent.runs[1]["prompt"]
+    assert "Is this thread-safe?" in s.agent.runs[1]["prompt"]
+    assert s.agent.runs[1]["prompt"].endswith("</purr-note>\n\nThoughts?")
+    await eventually(lambda: REF not in reviews.running)
+    sent = await s.client.request(SendMessage(pr=REF, text="And?"))  # told once
+    assert sent.news == []
+    await eventually(lambda: len(s.agent.runs) == 3)
+    assert "New on GitHub" not in s.agent.runs[2]["prompt"]
+    await eventually(lambda: REF not in reviews.running)
+
+    # While it works: it takes it up at its next step.
+    s.agent.gate = asyncio.Event()
+    await s.client.request(SendMessage(pr=REF, text="Look again"))
+    await eventually(lambda: len(s.agent.runs) == 4)
+    bob = Remark("bob", "LGTM", now(), review="APPROVED")
+    await s.client.send_bus_message(said(alice, bob))
+    told = s.client.of
+    await eventually(lambda: any(e.message.get("kind") == "news" for e in told(SessionMessage)))
+    s.agent.gate.set()
+    await eventually(lambda: any("(from bob)" in text for text in s.agent.read))
+    await eventually(lambda: REF not in reviews.running)
+
+    # It ended before it read it: no turn for it alone, but the next one has it.
+    s.agent.gate, s.agent.reads_inbox = asyncio.Event(), False
+    await s.client.request(SendMessage(pr=REF, text="Once more"))
+    await eventually(lambda: len(s.agent.runs) == 5)
+    carol = Remark("carol", "Needs a test", now(), "bus.py:42")
+    await s.client.send_bus_message(said(alice, bob, carol))
+    await asyncio.sleep(0.05)
+    s.agent.gate.set()
+    await eventually(lambda: REF not in reviews.running)
+    await asyncio.sleep(0.1)
+    assert len(s.agent.runs) == 5
+    s.agent.reads_inbox = True
+    await s.client.request(SendMessage(pr=REF, text="Last one"))
+    await eventually(lambda: len(s.agent.runs) == 6)
+    assert "(from carol)" in s.agent.runs[5]["prompt"]
+
+
+async def test_whats_new_after_a_restart_is_since_the_last_turn(make):
+    """After a restart, Purr doesn't know when the agent last looked: what's said since
+    its last turn is news to it, what's said before isn't."""
+    from datetime import UTC, datetime
+
+    from purr.messages import SaidOnGitHub
+    from purr.models import Remark
+
+    async def seed(store, agent):
+        await store.upsert_pr(make_pr())
+        review = await store.start_review(REF)
+        await store.set_review_session(review.id, "11111111-1111-1111-1111-111111111111")
+        await store.start_run(REF, kind="review", review_id=review.id, session_id=None)
+        await store.finish_review(review.id, summary="ok", findings=[])
+        await store.set_pr_state(REF, PRState.NEEDS_YOU)
+        agent.sessions.add("11111111-1111-1111-1111-111111111111")
+
+    s = await make(before_start=seed)
+    old = Remark("alice", "Seen it", "2020-01-01T00:00:00Z")
+    new = Remark("bob", "Needs a test", datetime.now(UTC).isoformat())
+    await s.client.send_bus_message(SaidOnGitHub(source="github", pr=str(REF), said=[old, new]))
+    sent = await s.client.request(SendMessage(pr=REF, text="Thoughts?"))
+    assert sent.news == ["bob"]
+
+
 async def test_follow_up_continues_the_session(make):
     s = await make()
     await s.store.upsert_pr(make_pr())

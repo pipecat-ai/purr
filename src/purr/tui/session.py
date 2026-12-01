@@ -926,5 +926,7 @@ class PRSession(Vertical):
         ref = str(pr.ref)
         for proposal in sent.set_aside:
             self.append(ref, {"kind": "set_aside", "text": proposal})
+        if sent.news:
+            self.append(ref, {"kind": "news", "text": ", ".join(sent.news)})
         if not sent.answered:  # if it did, it shows under the call it said no to
             self.append(ref, {"kind": "user", "text": text})

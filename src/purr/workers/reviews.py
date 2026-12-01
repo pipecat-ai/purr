@@ -4,10 +4,12 @@ import asyncio
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
 from loguru import logger
+from pipecat.bus import BusMessage
 from pipecat.workers.base_worker import BaseWorker
 
 from purr.git import GitError, GitRepos
@@ -36,6 +38,7 @@ from purr.messages import (
     ReviewSkills,
     ReviewStarted,
     ReviewStopped,
+    SaidOnGitHub,
     SendMessage,
     SessionMessage,
     SetModel,
@@ -52,10 +55,12 @@ from purr.models import (
     Finding,
     GHState,
     PendingAction,
+    PRComment,
     PRHead,
     Priority,
     PRRef,
     PRState,
+    Remark,
     Review,
     ReviewPlan,
     ReviewStatus,
@@ -70,6 +75,7 @@ from purr.review.agent import (
     describe_background,
     describe_tool_use,
     dropped_note,
+    news_note,
     quote_note,
     replies_note,
     rereview_prompt,
@@ -139,6 +145,9 @@ class _Run:
     submitted: dict = field(default_factory=dict)  # the agent's summary and findings
     superseded: list[PendingAction] = field(default_factory=list)  # a new review's: back if stopped
     inbox: asyncio.Queue[str] = field(default_factory=asyncio.Queue)  # what you write meanwhile
+    # What's new on GitHub, passed on while it works (in the inbox): when its agent had
+    # last looked before, to tell it again next turn if it ends before it reads it.
+    news: dict[str, datetime] = field(default_factory=dict)
     stopped: bool = False  # by you (see ReviewWorker.stop_agent)
     recorded: asyncio.Event = field(default_factory=asyncio.Event)  # in the store, or not
     task: asyncio.Task = field(init=False)
@@ -233,6 +242,13 @@ class ReviewWorker(BaseWorker):
         # Per repo (lowercase): its review skill question, and until when reviews wait for it.
         self._skill_asks: dict[str, tuple[asyncio.Future[str | None], float]] = {}
         self._skill_locks: dict[str, asyncio.Lock] = {}
+        self._said: dict[PRRef, list[Remark]] = {}  # what's said on each PR, as last polled
+        self._seen: dict[PRRef, datetime] = {}  # when its agent last looked at what's said
+
+    async def on_bus_message(self, message: BusMessage) -> None:
+        await super().on_bus_message(message)
+        if isinstance(message, SaidOnGitHub):
+            await self._said_on_github(PRRef.parse(message.pr), message.said)
 
     async def on_activated(self, args: dict | None) -> None:
         await super().on_activated(args)
@@ -294,6 +310,8 @@ class ReviewWorker(BaseWorker):
             plan = plan or review.plan or ReviewPlan()
             skill = review.skill if plan.depth == Depth.FULL else None
             prompt = rereview_prompt(review.head_sha, pr.head_sha, skill)
+            if news := await self._news(pr):
+                prompt = news_note(news) + prompt
             self._launch(
                 pr,
                 review,
@@ -472,6 +490,9 @@ class ReviewWorker(BaseWorker):
                 text = set_aside_note(sent.set_aside) + text
             if dropped := await self._repos.take_dropped(ref):  # x on its push
                 text = dropped_note(dropped) + text
+            if news := await self._news(pr):
+                text = news_note(news) + text
+                sent.news = list(dict.fromkeys(remark.author for remark in news))
             if pr.replies:  # so it can help you answer them
                 text = replies_note(pr.replies) + text
         # You're waiting on this one: it doesn't queue behind reviews.
@@ -782,6 +803,9 @@ class ReviewWorker(BaseWorker):
         unread = []
         while not run.inbox.empty():
             unread.append(run.inbox.get_nowait())
+        if missed := [run.news[text] for text in unread if text in run.news]:
+            self._seen[run.ref] = min(missed)  # it's still news: next turn, then
+            unread = [text for text in unread if text not in run.news]
         if unread and not stopping:
             # Written as it finished, or to a CLI that can't take it mid-run.
             self.create_task(self._send_after(run.ref, "\n\n".join(unread)))
@@ -999,12 +1023,69 @@ class ReviewWorker(BaseWorker):
         )
         await self.send_bus_message(PRListUpdated(source=self.name))
 
-    async def _on_threads(self, ref: PRRef) -> list[dict]:
-        """The PR's review threads, for the agent; none when GitHub can't say."""
+    async def _on_threads(self, ref: PRRef) -> dict:
+        """What's said on the PR, for the agent (get_review_threads), from GitHub now:
+        comments on it, reviews' text, and its review threads. From now on, only what's
+        said after is news to it."""
+        self._seen[ref] = datetime.now(UTC)
         if not self._github:
-            return []
+            return {"comments": [], "threads": []}
         try:
-            return await self._github.review_threads(ref)
+            details, threads = await asyncio.gather(
+                self._github.pr_details([ref]), self._github.review_threads(ref)
+            )
         except GitHubError as e:
-            logger.warning(f"Couldn't read the review threads of {ref}: {e}")
-            return []
+            logger.warning(f"Couldn't read what's said on {ref}: {e}")
+            return {"error": f"Couldn't read it from GitHub: {e}"}
+        found = details.get(ref)
+        comments = [_comment(comment) for comment in found.conversation] if found else []
+        return {"comments": comments, "threads": threads}
+
+    # -- What's said on GitHub, for the agents ------------------------------------------
+
+    async def _said_on_github(self, ref: PRRef, said: list[Remark]) -> None:
+        """What the last poll read on a PR. If its agent's at work, and has looked at
+        what's said already, what's new goes to it, for it to take up at its next step."""
+        self._said[ref] = said
+        run = self._runs.get(ref)
+        if run is None or run.stopped or ref not in self._seen:
+            return
+        before = self._seen[ref]
+        if not (pr := await self._store.get_pr(ref)) or not (news := await self._news(pr)):
+            return
+        note = news_note(news)
+        run.news[note] = before
+        run.inbox.put_nowait(note)
+        who = ", ".join(dict.fromkeys(remark.author for remark in news))
+        entry = {"kind": "news", "text": who}
+        await self.send_bus_message(SessionMessage(source=self.name, pr=str(ref), message=entry))
+
+    async def _news(self, pr: PR) -> list[Remark]:
+        """What was said on the PR on GitHub since its agent last looked (but replies to
+        you, which have a note of their own). From now on, it has."""
+        since = self._seen.get(pr.ref) or await self._last_turn(pr.ref)
+        self._seen[pr.ref] = datetime.now(UTC)
+        replies = {(reply.author, reply.at) for reply in pr.replies}
+        said = self._said.get(pr.ref, [])
+        return [r for r in said if _after(r.at, since) and (r.author, r.at) not in replies]
+
+    async def _last_turn(self, ref: PRRef) -> datetime | None:
+        """When the PR's agent last took a turn (after a restart, Purr doesn't know when
+        it last looked at what's said)."""
+        runs = await self._store.runs(ref)
+        at = runs[-1].get("queued_at") if runs else None
+        return datetime.fromisoformat(at) if at else None
+
+
+def _comment(comment: PRComment) -> dict:
+    """A comment on the PR, or a review's text, for the agent."""
+    found = {"author": comment.author, "at": comment.at, "review": comment.state}
+    return {**{k: v for k, v in found.items() if v}, "yours": comment.mine, "body": comment.body}
+
+
+def _after(at: str, since: datetime | None) -> bool:
+    """Whether ``at`` (ISO, as GitHub writes it) is after ``since`` (None: always)."""
+    try:
+        return since is None or datetime.fromisoformat(at) > since
+    except ValueError:
+        return False

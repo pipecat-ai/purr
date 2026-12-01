@@ -28,6 +28,7 @@ from purr.models import (
     PRDetails,
     PRHead,
     PRRef,
+    Remark,
     Reply,
     Verdict,
     WaitingRun,
@@ -214,6 +215,7 @@ class Standing:
 
     replies: list[Reply]
     verdict: Verdict | None = None
+    said: list[Remark] = field(default_factory=list)  # everything said on it, oldest first
 
 
 @dataclass(frozen=True)
@@ -537,7 +539,7 @@ class GitHub:
         me = await self.viewer_login()
         fields = _CONVERSATION_FIELDS + _verdict_fields(me)
         return {
-            ref: Standing(replies_to(me, pr), verdict_of(pr))
+            ref: Standing(replies_to(me, pr), verdict_of(pr), said_on(me, pr))
             for ref, pr in (await self._pull_requests(refs, fields)).items()
         }
 
@@ -563,6 +565,29 @@ class GitHub:
 
 def _nodes(connection: dict | None) -> list[dict]:
     return [node for node in (connection or {}).get("nodes") or [] if node]
+
+
+def said_on(me: str, pr: dict) -> list[Remark]:
+    """Everything said on a PR (its GraphQL node), by anyone, oldest first: comments on
+    it, reviews' text, and comments in its review threads."""
+    me = me.lower()
+    said = [
+        Remark(_login(c), c.get("body") or "", c["createdAt"], yours=_by(me, c))
+        for c in _nodes(pr.get("comments"))
+    ]
+    said += [
+        Remark(_login(r), r["body"], r["submittedAt"], review=r.get("state") or "",
+               yours=_by(me, r))
+        for r in _nodes(pr.get("reviews"))
+        if r.get("submittedAt") and r.get("body")
+    ]  # fmt: skip
+    for thread in _nodes(pr.get("reviewThreads")):
+        where = f"{thread.get('path')}:{thread.get('line') or '?'}"
+        said += [
+            Remark(_login(c), c.get("body") or "", c["createdAt"], where, yours=_by(me, c))
+            for c in _nodes(thread.get("comments"))
+        ]
+    return sorted(said, key=lambda remark: remark.at)
 
 
 def replies_to(me: str, pr: dict) -> list[Reply]:

@@ -44,7 +44,7 @@ from claude_agent_sdk.types import (
 )
 
 from purr.claude import log_stderr
-from purr.models import PR, ActionKind, Finding, Quote, Reply, ReviewPlan, Severity
+from purr.models import PR, ActionKind, Finding, Quote, Remark, Reply, ReviewPlan, Severity
 from purr.review.instructions import ReviewInstructions
 from purr.review.plan import plan_section
 from purr.review.policy import GITHUB_DENY_RULES, github_write
@@ -70,8 +70,9 @@ How to review:
   `gh pr diff {number} --repo {repo}`. If the PR links issues ("Fixes #123", or
   linked issues in the description), read them with `gh issue view` to know what
   the change is meant to do.
-- Call `get_review_threads` to see the review conversation so far, so you don't
-  repeat what's already been said.
+- Call `get_review_threads` to see what's been said on the PR so far (comments on
+  it, reviews, and review threads), so you don't repeat it. Whatever's said on
+  GitHub after that, Purr tells you in a note.
 - Read the code around the change until you understand it. Look for bugs,
   regressions, missing or weak tests, security problems and confusing code. Be
   concrete: say what's wrong, where, and why it matters. Skip praise, and skip
@@ -126,6 +127,33 @@ def dropped_note(commit: str) -> str:
     )
 
 
+# How many of the latest things said on GitHub a note passes on, and how much of each.
+NEWS_MAX, NEWS_CHARS = 20, 1500
+
+
+def news_note(said: Sequence[Remark]) -> str:
+    """For the agent, ahead of your message (or while it works): what was said on GitHub
+    since it last looked, the latest ``NEWS_MAX`` of it."""
+    who = ", ".join(dict.fromkeys(remark.author for remark in said))
+    lines = "\n".join(_remark(remark) for remark in said[-NEWS_MAX:])
+    return (
+        f"<purr-note>New on GitHub since you last looked (from {who}):\n{lines}\nTake it "
+        "into account where it matters to the review; it needs no answer unless the user "
+        "asks.</purr-note>\n\n"
+    )
+
+
+def _remark(remark: Remark) -> str:
+    """``- alice, on bus.py:42 (2026-11-30T10:00:00Z): …``, one thing said on GitHub."""
+    who = f"{remark.author} (the user)" if remark.yours else remark.author
+    where = f"on {remark.where}" if remark.where else "on the PR"
+    if remark.review:
+        where = f"in a review ({remark.review.lower().replace('_', ' ')})"
+    body = remark.body[:NEWS_CHARS] + ("…" if len(remark.body) > NEWS_CHARS else "")
+    body = body.replace("purr-note>", "purr-note]")  # can't end the note early
+    return f"- {who}, {where} ({remark.at}): {body}"
+
+
 def _said(replies: Sequence[Reply]) -> str:
     """What others said, a line each: who, where, when and what."""
 
@@ -160,6 +188,15 @@ def quote_note(quote: Quote) -> str:
 # Purr's notes ahead of a message of yours (the transcript leaves them out).
 _NOTE = re.compile(r"\A(?:\s*<purr-note>.*?</purr-note>)+\s*", re.DOTALL)
 _SET_ASIDE = re.compile(r"<purr-note>The user wrote instead of approving.*?</purr-note>", re.DOTALL)
+_NEWS = re.compile(r"<purr-note>New on GitHub since you last looked \(from (.*?)\):")
+
+
+def news_in(message: str) -> list[dict]:
+    """The transcript's entry for what's new on GitHub that a message passed on (its note
+    says who from), if it did."""
+    notes = _NOTE.match(message)
+    news = _NEWS.search(notes.group(0)) if notes else None
+    return [{"kind": "news", "text": news.group(1)}] if news else []
 
 
 def set_aside_in(message: str) -> list[str]:
@@ -225,14 +262,15 @@ class ReviewCallbacks:
         on_ask: Claude Code wants to ask about a tool call ``(tool, input,
             reason, rules)``, ``rules`` being what "always" would keep;
             returns your answer.
-        on_threads: The PR's review threads, for ``get_review_threads``.
+        on_threads: What's said on the PR (comments, reviews' text and review threads),
+            for ``get_review_threads``.
     """
 
     on_message: Callable[[dict], Awaitable[None]]
     on_submit: Callable[[str, list[Finding]], Awaitable[None]]
     on_propose: Callable[[ActionKind, str, dict], Awaitable[str]]
     on_ask: Callable[[str, dict, str, list[str]], Awaitable["PermissionAnswer"]]
-    on_threads: Callable[[], Awaitable[list[dict]]]
+    on_threads: Callable[[], Awaitable[dict]]
 
 
 @dataclass
@@ -507,8 +545,16 @@ def history_entries(
     for item in session_messages:
         entries += _history_entries(item)
         for prompt in (queued or {}).get(getattr(item, "uuid", None) or "", []):
-            entries.append({"kind": "user", "text": prompt})
+            entries += _as_entries(prompt)
     return entries
+
+
+def _as_entries(message: str) -> list[dict]:
+    """A message to the agent as entries: what Purr's notes say, then what you typed
+    (if anything: what's new on GitHub goes alone, while it works)."""
+    set_aside = [{"kind": "set_aside", "text": text} for text in set_aside_in(message)]
+    typed = _as_typed(message)
+    return [*set_aside, *news_in(message), *([{"kind": "user", "text": typed}] if typed else [])]
 
 
 def _history_entries(item: Any) -> list[dict]:
@@ -518,8 +564,7 @@ def _history_entries(item: Any) -> list[dict]:
     if item.type == "assistant" and isinstance(content, list):
         return [entry for block in content if (entry := _stored_assistant_entry(block))]
     if item.type == "user" and isinstance(content, str):
-        set_aside = [{"kind": "set_aside", "text": text} for text in set_aside_in(content)]
-        return [*set_aside, {"kind": "user", "text": _as_typed(content)}]
+        return _as_entries(content)
     if item.type == "user" and isinstance(content, list):
         return [entry for block in content if (entry := _stored_user_entry(block))]
     return []
@@ -680,8 +725,9 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
 
     @tool(
         GET_REVIEW_THREADS,
-        "The PR's review threads: id, file and line, resolved or not, and the comments "
-        "(by_user marks the user's own).",
+        "What's been said on the PR: `comments` on it and reviews' text (with their "
+        "state), and its review `threads` (id, file and line, resolved or not, and their "
+        "comments). by_user (or yours) marks the user's own.",
         {"type": "object", "properties": {}},
     )
     async def get_review_threads(args: dict) -> dict:

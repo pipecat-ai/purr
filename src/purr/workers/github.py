@@ -47,6 +47,7 @@ from purr.messages import (
     RemoveComment,
     ReplyToThread,
     ReviewThreads,
+    SaidOnGitHub,
     SaveComment,
     Synced,
     UnwatchRepo,
@@ -63,6 +64,7 @@ from purr.models import (
     PRChange,
     PRRef,
     PRState,
+    Remark,
     Repo,
     parse_repo_name,
 )
@@ -156,6 +158,7 @@ class GitHubWorker(BaseWorker):
         self._last_full_sync: dict[str, float] = {}  # repo -> time.monotonic()
         # Followed PRs whose replies to read on the next poll; None: all of them.
         self._replies_due: set[PRRef] | None = None
+        self._said: dict[PRRef, list[Remark]] = {}  # what's said on each, as last read
 
     async def on_activated(self, args: dict | None) -> None:
         await super().on_activated(args)
@@ -264,6 +267,7 @@ class GitHubWorker(BaseWorker):
         found = await self._fetch_standing(due & followed.keys())
         news, any_changed = [], False
         for ref, standing in found.items():
+            await self._said_changed(ref, standing.said)
             old = followed[ref]
             await self._store.set_replies(ref, standing.replies)
             await self._store.set_verdict(ref, standing.verdict, read_at=asked)
@@ -277,6 +281,13 @@ class GitHubWorker(BaseWorker):
                 await self._verdict_given(pr)
             await self._needs_you_if_replied(pr)
         return news, any_changed
+
+    async def _said_changed(self, ref: PRRef, said: list[Remark]) -> None:
+        """Everything said on the PR, for its agent, if it changed since the last poll."""
+        if self._said.get(ref, []) == said:
+            return
+        self._said[ref] = said
+        await self.send_bus_message(SaidOnGitHub(source=self.name, pr=str(ref), said=said))
 
     async def _fetch_standing(self, due: set[PRRef]) -> dict[PRRef, Standing]:
         """Replies to you, and your verdict, on the PRs that are due; any GitHub didn't
