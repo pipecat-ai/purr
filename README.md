@@ -22,6 +22,9 @@ It was first built to help review the pull requests sent to
 - Groups PRs by what they need from you.
 - Lets you talk to the agent about each PR, and comment on lines of the diff.
 - Tells the agent what's new on the PR's conversation on GitHub, even while it works.
+- Starts each review from the PR's base as it is now: what landed since the PR branched,
+  whether it still merges, and other open PRs that change the same files. So work that's
+  done already, or being done elsewhere, shows up first.
 - Posts reviews, pushes changes and merges, one key each, as you.
 - Follows several repos at once.
 - Asks before doing anything risky, and can run in a sandbox.

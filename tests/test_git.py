@@ -1,6 +1,7 @@
 """Worktrees from a local "GitHub" repo that has PR refs, like GitHub's refs/pull/N/head."""
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -607,3 +608,61 @@ async def test_your_email_to_git_in_a_repo(tmp_path, upstream, monkeypatch):
     assert await repos.email("a/b") == "me@home.example"
     git(repos.clone_path("a/b"), "config", "user.email", "me@work.example")
     assert await repos.email("a/b") == "me@work.example"
+
+
+async def test_a_pr_against_its_base_as_it_is_now(tmp_path, upstream):
+    """For a review: what landed on the base since the PR branched, in its files (a merged
+    PR by its title), whether it still merges, and the open PRs that change its files."""
+    me = ("-c", "user.name=T", "-c", "user.email=t@example.com")
+
+    def pr_ref(number: int, branch: str, path: str, text: str) -> PR:
+        git(upstream, "checkout", "-qb", branch, "main")
+        (upstream / path).write_text(text)
+        git(upstream, "add", ".")
+        git(upstream, *me, "commit", "-qm", branch)
+        git(upstream, "update-ref", f"refs/pull/{number}/head", "HEAD")
+        head = git(upstream, "rev-parse", "HEAD")
+        git(upstream, "checkout", "-q", "main")
+        return open_pr(number, head)
+
+    eight = pr_ref(8, "eight", "a.txt", "three\n")  # the same file as 7
+    ten = pr_ref(10, "ten", "uv.lock", "four\n")
+    eleven = pr_ref(11, "eleven", "uv.lock", "five\n")  # generated, as 10's: it says nothing
+    seven = open_pr(7, git(upstream, "rev-parse", "refs/pull/7/head"))
+    seven = replace(seven, title="Two", author="x")
+    eight, ten = replace(eight, title="Three", author="alice"), replace(ten, title="Four")
+    everyone = [seven, eight, ten, eleven]
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    await repos.sync("a/b", everyone)
+    await repos.checkout(seven.ref, seven.head_sha)
+
+    # Since: c.txt, and #9 merged, changing a.txt as 7 does.
+    (upstream / "c.txt").write_text("c\n")
+    git(upstream, "add", ".")
+    git(upstream, *me, "commit", "-qm", "Add c")
+    git(upstream, "checkout", "-qb", "fix", "main")
+    (upstream / "a.txt").write_text("uno\n")
+    git(upstream, *me, "commit", "-qam", "Fix a")
+    git(upstream, "checkout", "-q", "main")
+    merge = ("merge", "--no-ff", "fix", "-m", "Merge pull request #9 from x/fix", "-m", "Fix a")
+    git(upstream, *me, *merge)
+
+    found = await repos.compare_with_base(seven, everyone)
+    assert found.fetched and found.ref == "refs/purr/heads/main"
+    assert found.behind == 2  # the merge is one
+    assert found.landed == ((git(upstream, "rev-parse", "--short", "HEAD"), "#9 Fix a"),)
+    assert found.conflicts == ("a.txt",)
+    assert [(o.number, o.title, o.author, o.files) for o in found.overlaps] == [
+        (8, "Three", "alice", ("a.txt",))
+    ]
+
+    # 10 shares nothing with what landed, or with another PR but a lock file, which doesn't
+    # count; and it still merges.
+    await repos.checkout(ten.ref, ten.head_sha)
+    found = await repos.compare_with_base(ten, everyone)
+    assert (found.behind, found.landed, found.conflicts, found.overlaps) == (2, (), (), ())
+
+    # GitHub can't be reached: the base as Purr last fetched it.
+    git(repos.clone_path("a/b"), "remote", "set-url", "origin", str(tmp_path / "nowhere"))
+    found = await repos.compare_with_base(seven, [seven])
+    assert not found.fetched and found.behind == 2

@@ -295,6 +295,14 @@ The repo's own skills and agents aren't prompt text: they're loaded as a plugin,
 
 **What's new on GitHub** reaches it too. Each poll reads what's said on the PRs Purr follows (comments, reviews' text, thread comments: the same query that finds replies to you, `said_on`), and when it changed, the GitHub worker passes it on (`SaidOnGitHub`). What anyone said after the agent last looked (its `get_review_threads`, or the last note) goes to it in a note (`news_note`): ahead of the next thing you write, or of a re-review, and while it works, into its session for it to take up at its next step (as what you write then). Replies to you have a note of their own, so they're left out of it. A note it didn't get to before its turn ended goes with the next turn; it never starts a turn of its own. The PR's pane says so (`◆ New on GitHub, passed on to the agent: alice, bob`). After a restart, "last looked" is the agent's last turn.
 
+**Its base, as it is now**, comes first in each review and re-review. A PR may duplicate work that has landed since it branched, or that another PR is doing. Right after checking out, Purr fetches the branch the PR merges into, so a merge from a minute ago is there (otherwise bases are fetched every 10 minutes). Then it compares the PR with it, from its clone, with no other network (`GitRepos.compare_with_base`; about a second for pipecat):
+
+- the commits that landed on the base since the PR branched (`--first-parent`: a merged PR is one, by its title), and those that change the PR's files;
+- whether the PR still merges, and which files conflict (`git merge-tree`, which checks nothing out);
+- the other open PRs that change the same files. Each open PR's files come from the clone, as synced, and are kept until its head moves.
+
+Generated files (lock files, see `GENERATED`) change in many PRs, so they count only as conflicts. The agent gets it all in a note ahead of its prompt (`base_note`), with the refs to look further with git, and is asked to say first if the work is done already or being done elsewhere. The PR's pane has it in a line (`◆ Compared with main, fetched just now: 12 commits since it branched, 2 in its files · merges cleanly · #6901 changes the same files`). If the fetch fails, it's the base as last fetched, and the line says so. If git can't tell at all, the review goes on without it. What you write later doesn't fetch again, so what the agent was told stays true for the conversation.
+
 Where it differs from Claude Code on purpose: nothing from the PR's own `.claude/` is loaded, since the PR could tamper with it. Skills and agents come from the default branch instead, and the repo's `settings.json` (hooks) isn't used at all. Tool permissions are Claude Code's own, plus Purr's one rule (see Permissions).
 
 ## The activity log

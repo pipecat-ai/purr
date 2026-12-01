@@ -390,6 +390,41 @@ async def test_whats_new_after_a_restart_is_since_the_last_turn(make):
     assert sent.news == ["bob"]
 
 
+async def test_a_review_starts_from_its_base_as_it_is_now(make):
+    """Reviews and re-reviews compare the PR with its base, fetched first: the agent's told
+    ahead of its prompt, and the PR's pane says it. What you write isn't; and when git can't
+    tell, the review goes on without it."""
+    from purr.git import BaseCompared
+
+    s = await make()
+    reviews = s.runner.get_worker(REVIEW_WORKER)
+    landed = (("d1", "#9 Fix a"),)
+    s.repos.compared = BaseCompared("main", "refs/purr/heads/main", True, "abc", 2, landed, ())
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: s.client.of(ReviewFinished))
+    [run] = s.agent.runs
+    summary = "Compared with main, fetched just now: 2 commits since it branched, 1 in its files"
+    assert run["prompt"].startswith(f"<purr-note>{summary}")
+    assert "- d1 #9 Fix a" in run["prompt"]
+    [shown] = [m for m in s.client.of(SessionMessage) if m.message.get("kind") == "base"]
+    assert shown.message["text"] == f"{summary} · merges cleanly"
+    assert s.repos.compared_with == [(REF, 1)]  # with the repo's open PRs: this one
+    await eventually(lambda: REF not in reviews.running)
+
+    await s.client.request(SendMessage(pr=REF, text="Thoughts?"))
+    await eventually(lambda: len(s.agent.runs) == 2)
+    assert "Compared with" not in s.agent.runs[1]["prompt"]
+    await eventually(lambda: REF not in reviews.running)
+
+    del s.repos.compared  # git can't tell
+    await s.store.upsert_pr(make_pr(assigned_to_me=True, head_sha="def456"))
+    assert await reviews.rereview(REF)
+    await eventually(lambda: len(s.agent.runs) == 3)
+    assert s.agent.runs[2]["prompt"].startswith("The author pushed new commits")
+    assert len(s.repos.compared_with) == 2
+
+
 async def test_follow_up_continues_the_session(make):
     s = await make()
     await s.store.upsert_pr(make_pr())

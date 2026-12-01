@@ -72,6 +72,8 @@ from purr.review.agent import (
     Refused,
     ReviewAgent,
     ReviewCallbacks,
+    base_note,
+    base_summary,
     describe_background,
     describe_tool_use,
     dropped_note,
@@ -692,6 +694,8 @@ class ReviewWorker(BaseWorker):
             # It never really started: begin again, under the same session ID.
             run.resume = False
             run.prompt = review_prompt(run.pr, run.skill)
+        if run.kind in ("review", "rereview"):
+            run.prompt = await self._compared(run) + run.prompt
         await self._progress(ref, "Reviewing" if not run.followup else "Thinking")
         author = "you" if run.kind == "message" else "purr"
         await self._store.add_message(
@@ -711,6 +715,23 @@ class ReviewWorker(BaseWorker):
             model=await self._model(ref, run.plan, run.kind),
             inbox=run.inbox,
         )
+
+    async def _compared(self, run: _Run) -> str:
+        """The note on the PR against its base as it is now, fetched first (see
+        GitRepos.compare_with_base), for a review to start with; said in the PR's pane too.
+        "" if git can't tell: the review goes on without it."""
+        await self._progress(run.ref, f"Comparing with {run.pr.base or 'its base'}")
+        others = await self._store.list_prs(repo=run.ref.repo, open_only=True)
+        try:
+            compared = await self._repos.compare_with_base(run.pr, others)
+        except GitError as e:
+            logger.warning(f"Couldn't compare {run.ref} with its base: {e}")
+            return ""
+        entry = {"kind": "base", "text": base_summary(compared)}
+        await self.send_bus_message(
+            SessionMessage(source=self.name, pr=str(run.ref), message=entry)
+        )
+        return base_note(compared)
 
     async def _finished(self, run: _Run, result: AgentResult) -> None:
         """Record a run that went well. A review, or a follow-up that submitted one, is
