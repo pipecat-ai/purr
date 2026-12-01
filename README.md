@@ -54,8 +54,12 @@ To look around without starting reviews, run `purr --no-auto-review`.
 5. Decide with the keys the box above the prompt shows: `a` posts the review, `x`
    dismisses it. Once you've approved, `m` merges, with your git email for the repo (its
    own `user.email`, or else your global one). The box hides while you type and while
-   the agent works. Once you've merged a PR, or requested changes on it, the cursor goes
-   on to the next PR to merge, or else the next that needs you.
+   the agent works. Once you've merged a PR, closed it, or requested changes on it, the
+   cursor goes on to the next PR to merge, or else the next that needs you.
+
+When a PR isn't needed (main already has the fix, or another PR does the same), the
+agent proposes closing it, with a comment saying why. `a` posts the comment and closes
+the PR. To close one yourself, ask the agent to.
 
 You can also ask the agent to change the PR. It commits the change on your machine and
 proposes a push. Nothing goes to GitHub until you say so:
@@ -86,6 +90,7 @@ proposes a push. Nothing goes to GitHub until you say so:
 |---|---|---|
 | A review the agent proposes | Post it, as you | Dismiss it |
 | A push the agent proposes | Push it | Drop the agent's commits |
+| A close the agent proposes | Post its comment and close the PR | Dismiss it |
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |

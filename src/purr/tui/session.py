@@ -86,6 +86,7 @@ A_DOES = {
     ActionKind.REQUEST_CHANGES: "Request changes",
     ActionKind.PUSH: "Push",
     ActionKind.MERGE: "Merge",
+    ActionKind.CLOSE: "Close PR",
 }
 
 
@@ -302,6 +303,8 @@ def _proposal_question(pr: PR, state: SessionState) -> Text | None:
     comments = len(action.payload.get("comments") or [])
     plural = "s" if comments != 1 else ""
     detail = f" · {comments} inline comment{plural}" if comments else ""
+    if action.payload.get("commented"):  # its comment's up, but the close didn't go through
+        detail = " · its comment's up already, so a only closes it"
     return Text.assemble(
         (f"{action.description}?", "bold"),
         (detail, "dim"),

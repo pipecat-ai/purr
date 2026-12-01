@@ -10,7 +10,14 @@ from datetime import UTC, datetime, timedelta
 from loguru import logger
 from pipecat.workers.base_worker import BaseWorker
 
-from purr.actions import ActionError, GhWriter, GitHubWriter, execute, post_comments
+from purr.actions import (
+    ActionError,
+    Commented,
+    GhWriter,
+    GitHubWriter,
+    execute,
+    post_comments,
+)
 from purr.git import GitError, GitRepos
 from purr.github import GitHub, GitHubError, RemotePR, Snapshot, Standing
 from purr.jobs import Busy, Done, Failed, Invalid, NotFound, handles
@@ -450,15 +457,15 @@ class GitHubWorker(BaseWorker):
         return await self._approve(request.action_id)
 
     async def _approve(self, action_id: str) -> Posted:
-        """Carry out a pending action you approved: post it, or push it."""
+        """Carry out a pending action you approved: post it, push it, or close the PR."""
         # Claiming it first means approving twice (keys and voice at once) posts once.
         action = await self._store.transition_action(
             action_id, expected=ActionStatus.PENDING, new=ActionStatus.APPROVED
         )
         if action is None:
             raise NotFound("That action was already decided, or doesn't exist")
-        carry_out = self._push if action.kind == ActionKind.PUSH else self._post
-        posted = await carry_out(action)
+        carry_out = {ActionKind.PUSH: self._push, ActionKind.CLOSE: self._close}
+        posted = await carry_out.get(action.kind, self._post)(action)
         await self._resolved(action.pr, action_id, approved=True)
         return posted
 
@@ -484,6 +491,9 @@ class GitHubWorker(BaseWorker):
         here = [comment for comment in mine if comment.head_sha == head_sha]
         try:
             posted = await execute(self._writer, action, head_sha=head_sha, mine=here)
+        except Commented as e:
+            await self._commented(action, here)
+            raise Failed(f"Commented, but GitHub didn't close it: {e}") from e
         except ActionError as e:
             await self._retry_later(action)
             raise Failed(f"GitHub didn't take it: {e}") from e
@@ -498,6 +508,19 @@ class GitHubWorker(BaseWorker):
         warnings = [*posted.warnings, *await self._post_older(action.pr, mine, head_sha)]
         await self._store.dismiss_replies(action.pr)  # you've had your say
         return Posted(url=posted.url, warnings=warnings)
+
+    async def _close(self, action: PendingAction) -> Posted:
+        """Close the PR, after what the approved proposal says, as you."""
+        posted = await self._post(action)
+        await self._ended(action.pr, GHState.CLOSED)
+        return posted
+
+    async def _commented(self, action: PendingAction, posted: list[DraftComment]) -> None:
+        """A close whose comment went up (with your comments, ``posted``), but not the close:
+        trying again only closes it."""
+        await self._retry_later(action)
+        await self._store.set_action_payload(action.id, {"commented": True})
+        await self._store.remove_comments(comment.id for comment in posted)
 
     async def _push(self, action: PendingAction) -> Posted:
         """Push the commits an approved proposal names to the PR's branch, as you: only if
@@ -735,7 +758,7 @@ class GitHubWorker(BaseWorker):
             )
         except ActionError as e:
             raise Failed(f"GitHub didn't merge it: {e}") from e
-        await self._merged(request.pr)
+        await self._ended(request.pr, GHState.MERGED)
         return Merged(merged=True, method=check.method)
 
     async def _readiness(self, ref: PRRef) -> MergeReadiness:
@@ -774,12 +797,13 @@ class GitHubWorker(BaseWorker):
         review = await self._store.latest_review(ref)
         return bool(review and review.session_id)
 
-    async def _merged(self, ref: PRRef) -> None:
-        """Show it merged right away; the next poll would only find it out."""
-        await self._store.apply_sync(gh_states={ref: GHState.MERGED})
+    async def _ended(self, ref: PRRef, state: GHState) -> None:
+        """Show it merged or closed right away; the next poll would only find it out."""
+        await self._store.apply_sync(gh_states={ref: state})
         pr = await self._store.get_pr(ref)
         title = pr.title if pr else ""
-        change = PRChanged(source=self.name, pr=str(ref), change=PRChange.MERGED.value, title=title)
+        what = PRChange.MERGED if state == GHState.MERGED else PRChange.CLOSED
+        change = PRChanged(source=self.name, pr=str(ref), change=what.value, title=title)
         await self.send_bus_message(change)
         await self.send_bus_message(PRListUpdated(source=self.name))
 

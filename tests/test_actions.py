@@ -114,6 +114,18 @@ async def test_execute_details():
         await execute(writer, action(ActionKind.MERGE), head_sha="abc")
 
 
+async def test_a_close_says_why_first():
+    writer = FakeWriter()
+    posted = await execute(writer, action(ActionKind.CLOSE, body="Fixed in #6086."), head_sha="abc")
+    assert [(r["event"], r["body"]) for r in writer.reviews] == [("COMMENT", "Fixed in #6086.")]
+    assert writer.closed == [REF] and posted.url.endswith("#review-1")
+
+    # With nothing to say, it only closes, and says where.
+    posted = await execute(writer, action(ActionKind.CLOSE), head_sha="abc")
+    assert len(writer.reviews) == 1 and writer.closed == [REF, REF]
+    assert posted.url == "https://github.com/pipecat-ai/pipecat/pull/2841"
+
+
 @pytest.fixture
 async def setup():
     async with Store.connect(":memory:") as store:
@@ -279,6 +291,32 @@ async def test_a_failed_post_can_be_retried(setup):
     assert (await request(client, ApproveAction(action_id=pending.id), timeout=5)).url
 
 
+async def test_closing_the_pr(setup):
+    store, writer, client, pending = setup
+    await request(client, DismissAction(action_id=pending.id), timeout=5)
+    await request(client, mine(10, "Why a lock here?"), timeout=5)
+    close = await store.add_pending_action(
+        REF, kind=ActionKind.CLOSE, description="Say #6086 fixed it, and close it",
+        payload={"body": "Fixed in #6086."},
+    )  # fmt: skip
+
+    # The comment went up, with yours, but GitHub didn't close it: trying again only
+    # closes it.
+    writer.fail_close = ["Must have admin rights"]
+    with pytest.raises(Failed, match="^Commented, but GitHub didn't close it: Must have"):
+        await request(client, ApproveAction(action_id=close.id), timeout=5)
+    assert [r["body"] for r in writer.reviews] == ["Fixed in #6086."]
+    assert len(writer.reviews[0]["comments"]) == 1 and await store.draft_comments(REF) == []
+    assert (await store.get_pending_action(close.id)).payload == {"commented": True}
+    assert (await store.get_pr(REF)).gh_state == GHState.OPEN
+
+    posted = await request(client, ApproveAction(action_id=close.id), timeout=5)
+    assert posted.url == "https://github.com/pipecat-ai/pipecat/pull/2841"
+    assert len(writer.reviews) == 1 and writer.closed == [REF]
+    assert (await store.get_pending_action(close.id)).status == ActionStatus.EXECUTED
+    assert (await store.get_pr(REF)).gh_state == GHState.CLOSED  # done, right away
+
+
 async def test_dismissing(setup):
     store, writer, client, pending = setup
     review = await store.start_review(REF)
@@ -351,6 +389,7 @@ case "$*" in
   *updateIssueComment*) echo '{"data": null, "errors": [{"message": "Not yours"}]}'
     echo 'gh: Not yours' >&2; exit 1 ;;
   *"pr edit 3"*) echo 'could not assign' >&2; exit 1 ;;
+  *"PATCH repos/a/b/pulls/4 "*) cat >"$0.close"; echo '{"state": "closed"}' ;;
 esac
 """
 
@@ -388,6 +427,8 @@ async def test_writing_to_github_through_gh(tmp_path):
     await writer.assign_self(PRRef("a/b", 2))
     with pytest.raises(ActionError, match="^could not assign$"):
         await writer.assign_self(PRRef("a/b", 3))
+    await writer.close(PRRef("a/b", 4))
+    assert json.loads((tmp_path / "gh.close").read_text()) == {"state": "closed"}
     # No gh to run: an error like GitHub's refusals, so what you approved waits for
     # another go instead of getting stuck.
     missing = GhWriter(gh=str(tmp_path / "no-gh"))
@@ -413,6 +454,8 @@ def test_the_proposal_shows_what_would_be_posted():
     })  # fmt: skip
     assert lines[-2:] == ["Looks good.", "↳ reply in thread  Done."]
     assert shown({"kind": "approve", "description": "Approve"})[-1] == "LGTM"
+    closing = {"kind": "close", "description": "Close it", "body": "Fixed in #6086."}
+    assert shown(closing)[-2:] == ["Close the PR", "Fixed in #6086."]
 
 
 READY = MergeCheck(

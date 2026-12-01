@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from rich.console import Console
 
 from purr.messages import PermissionRequest
@@ -123,6 +125,7 @@ def test_a_says_what_it_does():
         ActionKind.APPROVE: "Approve PR",
         ActionKind.REQUEST_CHANGES: "Request changes",
         ActionKind.PUSH: "Push",
+        ActionKind.CLOSE: "Close PR",
     }
     for kind, label in said.items():
         state.actions = [PendingAction("1", PRRef("a/b", 1), kind, "", "")]
@@ -133,6 +136,21 @@ def test_a_says_what_it_does():
         source="reviews", pr="a/b#1", request_id="r", tool="Bash", description="", reason=""
     )
     assert state.a_does() == "Allow once"  # the agent's question comes first
+
+
+def test_a_proposed_close_says_a_closes_it():
+    from purr.tui.session import _decision
+
+    pr = PR("a/b", 1, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    close = PendingAction("1", pr.ref, ActionKind.CLOSE, "Say #6086 fixed it, and close it", "")
+    state = SessionState(actions=[close])
+    assert _decision(pr, state).plain.splitlines() == [
+        "Say #6086 fixed it, and close it?",
+        "[a] close PR   [x] dismiss   or write to change it",
+    ]
+    # Its comment went up, but not the close: a only closes it now.
+    state.actions = [replace(close, payload={"commented": True})]
+    assert "its comment's up already, so a only closes it" in _decision(pr, state).plain
 
 
 def test_what_a_pr_needs_you_for():

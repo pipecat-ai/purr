@@ -82,13 +82,23 @@ def _recheck_in(merge: MergeReadiness | None) -> float:
     return MERGEABLE_RECHECK if merge and working_out(merge.check) else MERGE_RECHECK
 
 
-# What the spinner says while a does what's proposed ("Posting" for the rest).
-_DOING = {ActionKind.PUSH: "Pushing", ActionKind.APPROVE: "Approving", ActionKind.MERGE: "Merging"}
+# What the spinner says while a does what's proposed ("Posting" for the rest), and once
+# it's done ("Posted").
+_DOING = {
+    ActionKind.PUSH: "Pushing",
+    ActionKind.APPROVE: "Approving",
+    ActionKind.MERGE: "Merging",
+    ActionKind.CLOSE: "Closing",
+}
+_DONE = {ActionKind.PUSH: "Pushed", ActionKind.CLOSE: "Closed"}
+# After these, your part's done: the cursor moves on to what's next.
+_MOVES_ON = (ActionKind.REQUEST_CHANGES, ActionKind.CLOSE)
 
 
 class _Post(NamedTuple):
     """What a posts, what the spinner says meanwhile and once it's done, and whether your
-    part's done after it (changes requested: the cursor moves on to what's next)."""
+    part's done after it (changes requested, or closed: the cursor moves on to what's
+    next)."""
 
     job: ApproveAction | PostComments | ApprovePR
     doing: str
@@ -238,14 +248,15 @@ class PRKeys(PurrView):
             self.notify(warning, severity="warning")
 
     async def _to_post(self, pr: PR, state: SessionState) -> "_Post | None":
-        """What a does: the agent's proposal (a review, with your comments, or a push), your
-        comments on their own, or, waiting for your verdict alone, approving the PR."""
+        """What a does: the agent's proposal (a review, with your comments, a close or a
+        push), your comments on their own, or, waiting for your verdict alone, approving
+        the PR."""
         store = self.purr_app.purr.store
         if actions := await store.pending_actions(pr.ref):
             kind = actions[0].kind
-            done = "Pushed" if kind == ActionKind.PUSH else "Posted"
             job = ApproveAction(action_id=actions[0].id)
-            return _Post(job, _DOING.get(kind, "Posting"), done, kind == ActionKind.REQUEST_CHANGES)
+            doing, done = _DOING.get(kind, "Posting"), _DONE.get(kind, "Posted")
+            return _Post(job, doing, done, kind in _MOVES_ON)
         if await store.draft_comments(pr.ref):
             return _Post(PostComments(pr=pr.ref), "Posting", "Posted")
         return _Post(ApprovePR(pr=pr.ref), "Approving", "Approved") if state.verdict_due else None

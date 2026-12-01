@@ -62,6 +62,7 @@ class ActionKind(StrEnum):
     APPROVE = "approve"
     MERGE = "merge"
     PUSH = "push"  # the commits it made in the PR's worktree, to the PR's branch
+    CLOSE = "close"  # close the PR, after a comment saying why, if it has one
 
     @property
     def verdict(self) -> bool:

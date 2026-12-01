@@ -43,13 +43,15 @@ PROPOSE_ACTION_SCHEMA = {
     "properties": {
         "kind": {
             "type": "string",
-            "enum": ["request_changes", "approve", "comment", "push"],
+            "enum": ["request_changes", "approve", "comment", "close", "push"],
             "description": (
                 "What to propose, for the user to approve or dismiss in Purr (nothing is "
-                "posted until they do): the GitHub review to submit. Or `push`, once "
-                "you've committed a change the user asked for: the commits you made here "
-                "go to the PR's branch, or replace its commits if you rebased it (Purr "
-                "describes it; the other fields don't apply)."
+                "posted until they do): the GitHub review to submit. Or `close`: close "
+                "the PR without merging it, after posting `body` (and any comments or "
+                "replies) as a comment saying why. Or `push`, once you've committed a "
+                "change the user asked for: the commits you made here go to the PR's "
+                "branch, or replace its commits if you rebased it (Purr describes it; "
+                "the other fields don't apply)."
             ),
         },
         "description": {
