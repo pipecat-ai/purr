@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.6.0] - 2026-12-01
+
+### Added
+
+- In the diff, the hunk you're in is shaded, from its `@@` line to its last, so
+  you see where it ends as you go through it a line at a time (`↑`/`↓`,
+  `ctrl+p`/`ctrl+n`). `n`/`p` still go from one hunk to the next.
+  (PR [#78](https://github.com/pipecat-ai/purr/pull/78))
+
+### Changed
+
+- In the prompt and the comment editor, `shift+enter` starts a new line, as in
+  Claude Code, in terminals that tell it from `enter`. `ctrl+j` still starts
+  one in any terminal, tmux included.
+  (PR [#75](https://github.com/pipecat-ai/purr/pull/75))
+
+- Purr no longer fetches each repo's base branches every 10 minutes. Each
+  review fetches its PR's base when it starts, and the default branch with it,
+  so the repo's skills and `CLAUDE.md` or `AGENTS.md` it follows are the
+  latest. The PR list's sync fetches bases when a PR moved, closed or is new,
+  or was moved onto a branch Purr doesn't have yet.
+  (PR [#79](https://github.com/pipecat-ai/purr/pull/79))
+
+### Fixed
+
+- Each step in the PR's pane is marked with `●`, as in Claude Code on Linux.
+  The `⏺` before it showed as an emoji button in terminals whose font doesn't
+  have it, such as Ghostty.
+  (PR [#76](https://github.com/pipecat-ai/purr/pull/76))
+
+- A stopped agent, a proposal set aside and CI that needs approval are marked
+  with `■` and `‖`, and the working spinner uses `*`. The `◼`, `⏸` and `✳`
+  before them showed as emoji in terminals whose font doesn't have them, such
+  as Ghostty.
+  (PR [#77](https://github.com/pipecat-ai/purr/pull/77))
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
