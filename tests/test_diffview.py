@@ -371,6 +371,48 @@ async def test_what_you_select_is_highlighted_both_ways():
             assert view._highlight(line) != Style() and view._highlight(view.cursor) != Style()
 
 
+async def test_the_hunk_the_cursor_is_in_is_lighter():
+    from textual.app import App, ComposeResult
+
+    from purr.tui.diffview import DiffView, _changed
+
+    class Pane(App):
+        def compose(self) -> ComposeResult:
+            yield DiffView()
+
+    app = Pane()
+    async with app.run_test(size=(80, 20)) as pilot:
+        view = app.query_one(DiffView)
+        view.load(parse(DIFF))
+        view.show([], {0, 2})
+        view.focus()
+        assert [row.kind for row in view._rows[:6]] == [
+            "file",
+            "line",
+            "line",
+            "line",
+            "line",
+            "gap",
+        ]
+
+        def lifted() -> list[int]:
+            rows = enumerate(view._rows)
+            return [i for i, row in rows if view._behind(i) != _changed(row)]
+
+        assert lifted() == []  # on a file's line: in no hunk
+        view.next_change(1)  # n: bus.py's hunk, its @@ and its lines; the gap after it not
+        assert view.cursor == 1 and lifted() == [1, 2, 3, 4]
+        added = view._behind(4).bgcolor
+        assert added is not None and added != _changed(view._rows[4]).bgcolor  # still green
+        await pilot.press("down", "down")  # a line at a time (ctrl+n): the same hunk
+        assert view.cursor == 3 and lifted() == [1, 2, 3, 4]
+        for _ in range(3):  # past uv.lock's line and docs/new.md's, to its hunk
+            view.next_change(1)
+        assert view.cursor == 8 and lifted() == [8, 9]
+        view.next_change(-1)
+        assert view.cursor == 7 and lifted() == []
+
+
 def test_comments_go_where_github_has_the_lines():
     """With commits not pushed yet, the PR's lines are numbered as they'll be: a comment
     goes where GitHub has them now. The base's, as they are, unless the PR was rebased."""

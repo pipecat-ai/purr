@@ -18,6 +18,7 @@ Lines added and removed have a green or red background, under their code in its
 language's colors (see purr.tui.code). With commits the agent made that aren't pushed
 yet, the diff is the PR as it'll be once they are, and the lines they changed have a
 blue one, with a bar beside them; ``u`` shows only those, and the hunks they're in. The
+hunk the cursor's in is a little lighter (darker, in a light theme), to the end. The
 rows are laid out in purr.tui.diffrows.
 
 What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, the
@@ -28,13 +29,15 @@ on: GitHub takes comments only on the diff's lines.
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING, cast
 
+from rich.color import Color as RichColor
 from rich.style import Style
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.color import Color
 from textual.containers import Vertical
 from textual.geometry import Size
 from textual.message import Message
@@ -153,6 +156,7 @@ class DiffView(ScrollView, can_focus=True):
         self._known: set[str] = set()  # the comments seen so far
         self.cursor = 0
         self._here = (0, 0)  # the rows the cursor's on: its row, or a comment's box
+        self._hunk: tuple[int, int] | None = None  # the rows of the hunk it's in, if any
         self._anchor: int | None = None
         self.marking = False  # the anchor's a mark (ctrl+space): moving keeps selecting
         self._rows: list[Row] = []
@@ -356,6 +360,7 @@ class DiffView(ScrollView, can_focus=True):
         index = min(max(index, 0), max(len(self._rows) - 1, 0))
         self._here = self._unit(index)
         self.cursor = self._here[0]
+        self._hunk = _hunk_around(self._rows, self.cursor)
         self.refresh()
         on_comment = bool(self._rows and self._rows[self.cursor].said)
         if on_comment != self._on_comment:  # r: reply on a comment, review elsewhere
@@ -440,10 +445,21 @@ class DiffView(ScrollView, can_focus=True):
         if index >= len(self._rows):
             return Strip.blank(width, self.rich_style)
         # The view's colors under the line's own, green or red behind a line added or
-        # removed; the cursor's, or the selection's, across the whole row.
-        style = self.rich_style + _changed(self._rows[index]) + self._highlight(index)
+        # removed (lighter in the cursor's hunk); the cursor's, or the selection's, across
+        # the whole row.
+        style = self.rich_style + self._behind(index) + self._highlight(index)
         x = self.scroll_offset.x
         return self._strip(index).apply_style(style).crop_extend(x, x + width, style)
+
+    def _behind(self, index: int) -> Style:
+        """Behind a row: green or red, if it's a line added or removed (see _changed), and
+        a little lighter (darker, in a light theme) in the hunk the cursor's in."""
+        changed = _changed(self._rows[index])
+        first, last = self._hunk or (1, 0)
+        color = changed.bgcolor or self.rich_style.bgcolor
+        if not first <= index <= last or color is None:
+            return changed
+        return Style(bgcolor=_lifted(color, self.app.current_theme.dark))
 
     def _highlight(self, index: int) -> Style:
         first, last = self._here  # the cursor's row, or its box
@@ -472,9 +488,44 @@ def _quotable(line: Line) -> bool:
 
 
 def _starts_a_change(row: Row) -> bool:
-    """A file's line, or a hunk's ``@@`` (lines left out above it, or not): where n and p
-    go."""
-    return row.kind == "file" or (row.line is not None and row.line.kind == "@@")
+    """A file's line, or a hunk's: where n and p go."""
+    return row.kind == "file" or _starts_a_hunk(row)
+
+
+def _starts_a_hunk(row: Row) -> bool:
+    """A hunk's ``@@`` (lines left out above it, or not)."""
+    return row.line is not None and row.line.kind == "@@"
+
+
+def _past_a_hunks_start(row: Row) -> bool:
+    """A line of a hunk after its ``@@``, or a comment under one: not a file's line, nor a
+    gap's or the lines it shows."""
+    in_a_hunk = row.kind in ("line", "said") and not (row.line and row.line.outside)
+    return in_a_hunk and not _starts_a_hunk(row)
+
+
+def _hunk_around(rows: Sequence[Row], index: int) -> tuple[int, int] | None:
+    """The rows of the hunk a row's in, from its ``@@`` to what's next (another hunk, the
+    lines left out after it, the next file); None if it's in none."""
+    first = index
+    while 0 <= first < len(rows) and _past_a_hunks_start(rows[first]):
+        first -= 1
+    if not (0 <= first < len(rows) and _starts_a_hunk(rows[first])):
+        return None
+    last = first
+    while last + 1 < len(rows) and _past_a_hunks_start(rows[last + 1]):
+        last += 1
+    return first, last
+
+
+# How much lighter (darker, in a light theme) the rows of the cursor's hunk are.
+HUNK_LIFT = 0.05
+
+
+@lru_cache(maxsize=32)
+def _lifted(color: RichColor, dark: bool) -> RichColor:
+    lifted = Color.from_rich_color(color)
+    return (lifted.lighten(HUNK_LIFT) if dark else lifted.darken(HUNK_LIFT)).rich_color
 
 
 def _targets(files: Sequence[File]) -> set[tuple[str, int, str]]:
