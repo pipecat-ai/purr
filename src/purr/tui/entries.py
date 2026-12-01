@@ -25,11 +25,16 @@ _TASK_EVENTS = {
 _WORKTREE_PREFIX = re.compile(r"\S*/worktrees/[^/\s]+/[^/\s]+/\d+/")
 
 
+# Each step's mark, as Claude Code's outside macOS: ⏺ (U+23FA) is in few fonts, and
+# terminals that fall back to a colour emoji font for it (Ghostty) draw a button.
+STEP = "●"
+
+
 def _bullet(body: RenderableType, style: str = "") -> Table:
     grid = Table.grid(padding=(0, 1))
     grid.add_column(width=1)
     grid.add_column(ratio=1)
-    grid.add_row(Text("⏺", style=style or "white"), body)
+    grid.add_row(Text(STEP, style=style or "white"), body)
     return grid
 
 
