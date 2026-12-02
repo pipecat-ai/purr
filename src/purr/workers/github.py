@@ -130,10 +130,11 @@ class GitHubWorker(BaseWorker):
     in that changed (all of them on the first poll), for replies to you since your
     last word there: a PR with replies you haven't answered needs you.
 
-    Each repo gets a full sync on its first poll after startup and every
-    ``FULL_SYNC_EVERY`` seconds; polls in between only fetch PRs updated since
-    the last sync, which is usually a single cheap request. A newly added repo's
-    PRs are stored page by page as they arrive, so it shows up quickly.
+    Each repo gets a full sync every ``FULL_SYNC_EVERY`` seconds; polls in between only
+    fetch PRs updated since the last sync, which is usually a single cheap request. At
+    startup, repos synced before first catch up that way (what changed while Purr was
+    closed, a PR merged say, shows at once), and their full sync follows right after. A
+    newly added repo's PRs are stored page by page as they arrive, so it shows up quickly.
 
     Args:
         name: Bus name.
@@ -166,6 +167,7 @@ class GitHubWorker(BaseWorker):
         self._lock = asyncio.Lock()
         self._poll_task: asyncio.Task | None = None
         self._last_full_sync: dict[str, float] = {}  # repo -> time.monotonic()
+        self._caught_up = False  # whether a poll since startup brought the repos up to date
         # Followed PRs whose replies to read on the next poll; None: all of them.
         self._replies_due: set[PRRef] | None = None
         self._said: dict[PRRef, list[Remark]] = {}  # what's said on each, as last read
@@ -187,12 +189,20 @@ class GitHubWorker(BaseWorker):
         self._poll_now.set()
 
     async def poll(self) -> SyncPlan:
-        """Fetch from GitHub, update the store and broadcast what changed."""
+        """Fetch from GitHub, update the store and broadcast what changed: the list as soon
+        as it's in, then the replies to you (reading them takes a request per 20 PRs)."""
         async with self._lock:
             before, plan = await self._sync()
         await self._back_to_you(plan)
+        await self._broadcast(plan.changes, updated=not plan.empty)
         replied, replies_changed = await self._read_replies(_changed(before, plan))
-        for change in [*plan.changes, *replied]:
+        await self._broadcast(replied, updated=replies_changed)
+        await self.send_bus_message(Synced(source=self.name))
+        return plan
+
+    async def _broadcast(self, changes: list[Change], *, updated: bool) -> None:
+        """A PRChanged per change, then PRListUpdated if the list changed."""
+        for change in changes:
             await self.send_bus_message(
                 PRChanged(
                     source=self.name,
@@ -202,10 +212,8 @@ class GitHubWorker(BaseWorker):
                     by=change.by,
                 )
             )
-        if not plan.empty or replies_changed:
+        if updated:
             await self.send_bus_message(PRListUpdated(source=self.name))
-        await self.send_bus_message(Synced(source=self.name))
-        return plan
 
     async def _sync(self) -> tuple[list[PR], SyncPlan]:
         """Bring the store's PR list in line with GitHub. Call with the lock held.
@@ -239,7 +247,17 @@ class GitHubWorker(BaseWorker):
         for name in snapshot.open:
             self._last_full_sync[name] = now
         await self._store.mark_synced([*snapshot.open, *snapshot.updates], at=started)
+        self._full_sync_next(snapshot)
         return current, plan
+
+    def _full_sync_next(self, snapshot: Snapshot) -> None:
+        """After the first poll since startup, which only caught up on what changed: the
+        full sync, right away."""
+        if self._caught_up:
+            return
+        self._caught_up = True
+        if snapshot.updates:
+            self.request_poll()
 
     def _listed_yet(self, current: list[PR], snapshot: Snapshot) -> list[PR]:
         """The store's open PRs, but those Purr just opened that the searches don't list
@@ -391,8 +409,15 @@ class GitHubWorker(BaseWorker):
             await self._store.set_pr_state(pr.ref, PRState.DONE)
 
     def _needs_full_sync(self, repo: Repo) -> bool:
+        """A repo never synced, or not fully for a while. At startup, one synced before
+        first catches up on what changed since (one quick search, where a full sync can
+        take a request per 100 open PRs, one after another)."""
+        if repo.synced_at is None:
+            return True
         last = self._last_full_sync.get(repo.name)
-        return repo.synced_at is None or last is None or time.monotonic() - last > FULL_SYNC_EVERY
+        if last is None:
+            return self._caught_up
+        return time.monotonic() - last > FULL_SYNC_EVERY
 
     async def _poll_loop(self) -> None:
         while True:
