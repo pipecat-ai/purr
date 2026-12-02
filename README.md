@@ -16,17 +16,17 @@ It was first built to help review the pull requests sent to
 
 ## ✨ What it does
 
-- Reviews the PRs assigned to you, a few at a time. Small changes get a quick review, risky
-  ones a full one.
-- Suggests what to review next, from the PRs nobody has taken.
-- Groups PRs by what they need from you.
-- Lets you talk to the agent about each PR, and comment on lines of the diff.
-- Tells the agent what's new on the PR's conversation on GitHub, even while it works.
-- Checks each PR against its base as it is now, and against the other open PRs, so work
-  that's done already, or being done elsewhere, shows up first.
-- Posts reviews, pushes changes and merges, one key each, as you.
-- Follows several repos at once.
-- Asks before doing anything risky, and can run in a sandbox.
+- **Reviews PRs assigned to you**: a few at a time. Quick for small changes, full for risky
+  ones.
+- **Suggests what to review next**: from the PRs nobody has taken.
+- **Groups PRs by their needs**: what needs you comes first.
+- **Talks with you about PRs**: ask the agent anything, or comment on lines of the diff.
+- **Keeps the agent up to date**: it hears what's new on the PR, even while it works.
+- **Checks PRs against their base**: and against the other open PRs, so work that's
+  already done, or under way elsewhere, shows up first.
+- **Acts with one key**: post a review, push a change, close a PR, open a new one, merge.
+- **Follows several repos at once**: the home screen lists them all.
+- **Asks before anything risky**: and the agents can run in a sandbox.
 
 ## 🚀 Setup
 
@@ -63,8 +63,8 @@ the PR. To close one yourself, ask the agent to.
 
 When a PR can't be fixed on its own branch (its author is gone, say), ask the agent to
 open a new PR with its changes. It commits them on a new branch and proposes the PR. `a`
-pushes the branch, opens the PR as you and assigns it to you. The agent then offers to
-close the old one.
+pushes the branch, opens the PR and assigns it to you. The agent then offers to close the
+old one.
 
 You can also ask the agent to change the PR. It commits the change on your machine and
 proposes a push. Nothing goes to GitHub until you say so:
@@ -97,10 +97,10 @@ to *Needs you* if one requests changes.
 
 | The box shows | `a` | `x` |
 |---|---|---|
-| A review the agent proposes | Post it, as you | Dismiss it |
+| A review the agent proposes | Post it | Dismiss it |
 | A push the agent proposes | Push it | Drop the agent's commits |
 | A close the agent proposes | Post its comment and close the PR | Dismiss it |
-| A new PR the agent proposes | Push its branch and open the PR, as you | Dismiss it |
+| A new PR the agent proposes | Push its branch and open the PR | Dismiss it |
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |
@@ -220,9 +220,8 @@ These work wherever you type: the prompt, a comment, a file in Purr's editor.
 
 ## 💡 Good to know
 
-- Purr is for reviewing others' PRs: the ones you opened aren't listed. Work on those in
-  Claude Code.
-- The agents can read GitHub but can't change it. Purr posts what you approve, as you.
+- Purr is for reviewing others' PRs. Yours show up only when they're assigned to you.
+- The agents can read GitHub but can't change it. Purr posts only what you approve.
 - Your own comments go to GitHub when you save them. Deleting one asks first.
 - Anything risky waits for your OK. `A` keeps a rule so the agent doesn't ask again.
 - `--sandbox` keeps the agents' commands inside the PR's checkout (macOS and Linux). On
