@@ -18,9 +18,10 @@ closes to a line (resolved threads start that way) and opens again.
 Lines added and removed have a green or red background, under their code in its
 language's colors (see purr.tui.code). With commits the agent made that aren't pushed
 yet, the diff is the PR as it'll be once they are, and the lines they changed have a
-blue one, with a bar beside them; ``u`` shows only those, and the hunks they're in. The
-hunk the cursor's in is a little lighter (darker, in a light theme), to the end. The
-rows are laid out in purr.tui.diffrows.
+blue one, with a bar beside them; ``u`` shows only those, and the hunks they're in.
+Where a hunk starts, and the lines left out, a band across the row (grey, a little
+toward the text) shows them at a glance. The hunk the cursor's in is a little lighter
+(darker, in a light theme), to the end. The rows are laid out in purr.tui.diffrows.
 
 What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, the
 hunk's header (or a row after the last hunk): ``tab`` there shows those lines, from the
@@ -567,10 +568,13 @@ def _targets(files: Sequence[File]) -> set[tuple[str, int, str]]:
 
 def _changed(row: Row) -> Style:
     """Green behind a line the diff adds, red behind one it removes, blue behind one the
-    agent changed, not pushed yet (the theme's)."""
+    agent changed, not pushed yet (the theme's); a band behind where a hunk starts, and the
+    lines left out (a gap's row), so you see them without the cursor's there."""
+    colors = palette()
+    if row.kind == "gap" or _starts_a_hunk(row):
+        return Style(bgcolor=colors.band)
     if row.kind != "line" or row.line is None:
         return Style()
-    colors = palette()
     if row.line.unpushed:  # one it put back, the base's, too
         return Style(bgcolor=colors.unpushed)
     if row.line.kind not in ("+", "-"):
