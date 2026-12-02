@@ -116,6 +116,11 @@
     margin: 0 0 1 1;
 }
 
+#diff-working {  /* the diff on its way */
+    height: 1;
+    margin: 1 0 0 1;
+}
+
 #pr-decision {
     height: auto;
     margin: 0 1;
