@@ -4,10 +4,11 @@
 
 [![PyPI](https://img.shields.io/pypi/v/pipecat-ai-purr)](https://pypi.org/project/pipecat-ai-purr) [![Tests](https://github.com/pipecat-ai/purr/actions/workflows/tests.yaml/badge.svg)](https://github.com/pipecat-ai/purr/actions/workflows/tests.yaml) [![Discord](https://img.shields.io/discord/1239284677165056021)](https://discord.gg/pipecat)
 
-# ᓚᘏᗢ Purr: a human-in-the-loop agentic code reviewer
+# ᓚᘏᗢ Purr
 
-Purr reviews the GitHub pull requests assigned to you, with Claude, in the background. You
-read what it found, ask it questions, and decide what to post. Purr posts nothing on its own.
+Purr is a human-in-the-loop code reviewer for GitHub pull requests. Claude reviews the PRs
+assigned to you in the background. You read what it found, ask it questions, and decide what
+to post. Nothing reaches GitHub until you approve it.
 
 It was first built to help review the pull requests sent to
 [Pipecat](https://github.com/pipecat-ai/pipecat).
