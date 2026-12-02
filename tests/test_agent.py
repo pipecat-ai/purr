@@ -494,6 +494,17 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
     ]
 
 
+def test_an_agent_with_older_tools_is_told_them_as_they_are():
+    """Every tool, as the agent's definitions would have it now: new kinds too."""
+    from purr.review.agent import tools_note
+    from purr.review.tools import PURR_TOOLS
+
+    note = tools_note()
+    assert note.startswith("<purr-note>") and note.endswith("</purr-note>\n\n")
+    assert all(f"- {name}: " in note for name in PURR_TOOLS)
+    assert '"new_pr"' in note and '"close"' in note
+
+
 def test_what_a_proposal_says():
     from purr.review.agent import proposed
 

@@ -54,12 +54,11 @@ from purr.review.skills import skill_prompt, skill_section
 from purr.review.tools import (
     GET_REVIEW_THREADS,
     PROPOSE_ACTION,
-    PROPOSE_ACTION_SCHEMA,
     PURR_SERVER,
     PURR_TOOL_PREFIX,
     PURR_TOOLS,
     SUBMIT_REVIEW,
-    SUBMIT_REVIEW_SCHEMA,
+    TOOL_DEFINITIONS,
 )
 
 INSTRUCTIONS = """\
@@ -292,6 +291,22 @@ def set_aside_in(message: str) -> list[str]:
     notes = _NOTE.match(message)
     aside = _SET_ASIDE.search(notes.group(0)) if notes else None
     return re.findall(r"“(.+?)”", aside.group(0)) if aside else []
+
+
+def tools_note() -> str:
+    """For the agent, ahead of the message, in a conversation that began with an older
+    version of Purr's tools (see TOOLS_VERSION): Claude Code keeps showing it the
+    definitions they had then, so here they are as they are now. A call that follows them
+    works, whatever its old definitions say."""
+    tools = "\n".join(
+        f"- {PURR_TOOL_PREFIX}{name}: {description}\n  Input schema: {json.dumps(schema)}"
+        for name, (description, schema) in TOOL_DEFINITIONS.items()
+    )
+    return (
+        "<purr-note>Purr's tools changed since this conversation began, but the definitions "
+        "you have of them are still the ones from then. Go by these, as they are now: calls "
+        f"that follow them work, whatever your old definitions say.\n{tools}</purr-note>\n\n"
+    )
 
 
 def opened_request(number: int) -> str:
@@ -824,21 +839,12 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
     """Purr's tools for the agent: submitting its review, proposing what to post, and
     reading the PR's review threads."""
 
-    @tool(
-        SUBMIT_REVIEW,
-        "Submit your review: a short summary and your findings.",
-        SUBMIT_REVIEW_SCHEMA,
-    )
+    @tool(SUBMIT_REVIEW, *TOOL_DEFINITIONS[SUBMIT_REVIEW])
     async def submit_review(args: dict) -> dict:
         await callbacks.on_submit(str(args.get("summary", "")), _findings(args.get("findings", [])))
         return _ok("Review recorded. Now call propose_action.")
 
-    @tool(
-        PROPOSE_ACTION,
-        "Propose a GitHub review, closing the PR, pushing your commits, or opening a new PR "
-        "with them, for the user to approve; Purr does it if they do.",
-        PROPOSE_ACTION_SCHEMA,
-    )
+    @tool(PROPOSE_ACTION, *TOOL_DEFINITIONS[PROPOSE_ACTION])
     async def propose_action(args: dict) -> dict:
         try:
             kind = ActionKind(args.get("kind"))
@@ -851,13 +857,7 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
             return {**_ok(f"Not proposed: {e}"), "is_error": True}
         return _ok(f"Proposed (action {action_id}). The user will approve or dismiss it.")
 
-    @tool(
-        GET_REVIEW_THREADS,
-        "What's been said on the PR: `comments` on it and reviews' text (with their "
-        "state), and its review `threads` (id, file and line, resolved or not, and their "
-        "comments). by_user (or yours) marks the user's own.",
-        {"type": "object", "properties": {}},
-    )
+    @tool(GET_REVIEW_THREADS, *TOOL_DEFINITIONS[GET_REVIEW_THREADS])
     async def get_review_threads(args: dict) -> dict:
         return _ok(json.dumps(await callbacks.on_threads(), indent=1))
 

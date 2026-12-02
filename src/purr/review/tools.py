@@ -1,5 +1,8 @@
 """The tools a review agent reports through (instead of touching GitHub)."""
 
+import hashlib
+import json
+
 PURR_SERVER = "purr"
 PURR_TOOL_PREFIX = f"mcp__{PURR_SERVER}__"
 
@@ -105,3 +108,27 @@ PROPOSE_ACTION_SCHEMA = {
     },
     "required": ["kind", "description"],
 }
+
+# Each tool's description and input schema, as the agent sees them.
+TOOL_DEFINITIONS: dict[str, tuple[str, dict]] = {
+    SUBMIT_REVIEW: (
+        "Submit your review: a short summary and your findings.",
+        SUBMIT_REVIEW_SCHEMA,
+    ),
+    PROPOSE_ACTION: (
+        "Propose a GitHub review, closing the PR, pushing your commits, or opening a new PR "
+        "with them, for the user to approve; Purr does it if they do.",
+        PROPOSE_ACTION_SCHEMA,
+    ),
+    GET_REVIEW_THREADS: (
+        "What's been said on the PR: `comments` on it and reviews' text (with their "
+        "state), and its review `threads` (id, file and line, resolved or not, and their "
+        "comments). by_user (or yours) marks the user's own.",
+        {"type": "object", "properties": {}},
+    ),
+}
+# Which version of them this is. Claude Code keeps showing a session the definitions it
+# began with, even resumed with new ones, so an agent that knows an older version is told
+# what they are now (see purr.review.agent.tools_note).
+_DEFINED = json.dumps(TOOL_DEFINITIONS, sort_keys=True).encode()
+TOOLS_VERSION = hashlib.sha256(_DEFINED).hexdigest()[:12]

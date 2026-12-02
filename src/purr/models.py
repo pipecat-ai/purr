@@ -494,6 +494,7 @@ class Review:
     head_sha: str | None = None  # the commit this review last looked at
     skill: str | None = None  # the repo's own skill it followed, if any
     plan: ReviewPlan | None = None  # what the lead decided it needs
+    tools: str | None = None  # the version of Purr's tools its agent knows (TOOLS_VERSION)
 
 
 @dataclass(frozen=True)

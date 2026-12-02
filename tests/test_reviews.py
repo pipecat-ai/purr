@@ -50,7 +50,8 @@ from purr.models import (
     Reply,
     ReviewStatus,
 )
-from purr.review.agent import RESUME_PROMPT
+from purr.review.agent import RESUME_PROMPT, tools_note
+from purr.review.tools import TOOLS_VERSION
 from purr.store import Store
 from purr.workers import ActivityWorker, LeadWorker, ReviewWorker
 from purr.workers.reviews import STOPPED
@@ -466,6 +467,7 @@ async def test_interrupted_reviews_resume_on_startup(make):
         await store.upsert_pr(make_pr())
         review = await store.start_review(REF)
         await store.set_review_session(review.id, "11111111-1111-1111-1111-111111111111")
+        await store.set_review_tools(review.id, TOOLS_VERSION)
         await store.set_pr_state(REF, PRState.REVIEWING)
         agent.sessions.add("11111111-1111-1111-1111-111111111111")
 
@@ -473,6 +475,32 @@ async def test_interrupted_reviews_resume_on_startup(make):
     await eventually(lambda: s.client.of(ReviewFinished))
     run = s.agent.runs[0]
     assert run["resume"] is True and run["prompt"] == RESUME_PROMPT
+
+
+async def test_an_agent_that_knows_older_tools_is_told_them_once(make):
+    """Claude Code keeps showing a session the definitions of Purr's tools it began with,
+    even resumed with new ones. A session that began with an older version is told what
+    they are now on its next turn, and only then."""
+    s = await make()
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: s.client.of(ReviewFinished))
+    review = await s.store.latest_review(REF)
+    assert review.tools == TOOLS_VERSION  # it began with them as they are
+    assert not s.agent.runs[0]["prompt"].startswith(tools_note())
+
+    async def turn(text: str) -> str:
+        runs = len(s.agent.runs)
+        await s.client.request(SendMessage(pr=REF, text=text))
+        await eventually(lambda: len(s.agent.runs) > runs)
+        await eventually(lambda: REF not in s.runner.get_worker(REVIEW_WORKER).running)
+        return s.agent.runs[-1]["prompt"]
+
+    assert "Purr's tools changed" not in await turn("Thanks")
+    await s.store.set_review_tools(review.id, "0ld0ld0ld0ld")  # from an older Purr
+    told = await turn("Open a new PR")
+    assert told.startswith(tools_note()) and told.endswith("Open a new PR")
+    assert "Purr's tools changed" not in await turn("Thanks")
 
 
 async def test_stopping_leaves_the_review_to_resume(make):
