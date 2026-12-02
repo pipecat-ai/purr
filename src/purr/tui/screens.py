@@ -17,6 +17,7 @@ from textual.widgets import ContentSwitcher, Static
 from purr.tui.home import ReposView
 from purr.tui.keybar import KeyBar
 from purr.tui.repo import RepoView
+from purr.tui.splash import version
 from purr.tui.views import PurrView
 
 if TYPE_CHECKING:
@@ -24,12 +25,14 @@ if TYPE_CHECKING:
 
 
 class MainScreen(Screen):
-    """Top bar, the current view (repo list or a repo), and the footer."""
+    """Top bar (where you are, news, Purr's version), the current view (repo list or a
+    repo), and the footer."""
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="topbar"):
             yield Static("Purr", id="crumb")
             yield Static(id="alert")
+            yield Static(version(), id="version")
         with ContentSwitcher(initial="repos", id="views"):
             yield ReposView(id="repos")
             yield RepoView(id="repo")

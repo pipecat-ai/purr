@@ -1,5 +1,5 @@
-"""What Purr shows while it starts: its name in big letters, until where it begins (the repo
-you're in, or the repo list) is ready under it."""
+"""What Purr shows while it starts: its name in big letters, and its version, until where it
+begins (the repo you're in, or the repo list) is ready under it."""
 
 from rich.align import Align
 from rich.console import Group, RenderableType
@@ -10,6 +10,8 @@ from textual.color import Color
 from textual.screen import Screen
 from textual.widgets import Static
 
+import purr
+
 LOGO = (
     "██████╗ ██╗   ██╗██████╗ ██████╗ ",
     "██╔══██╗██║   ██║██╔══██╗██╔══██╗",
@@ -19,6 +21,11 @@ LOGO = (
     "╚═╝      ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝",
 )
 TAGLINE = "reviews your pull requests with Claude"
+
+
+def version() -> str:
+    """Purr's version, as it shows: ``v0.6.0``."""
+    return f"v{purr.__version__}"
 
 
 def logo(start: Color, end: Color) -> list[Text]:
@@ -35,7 +42,8 @@ def logo(start: Color, end: Color) -> list[Text]:
 
 
 class SplashScreen(Screen):
-    """The name, and what Purr is, in the middle of the screen, in the theme's colors."""
+    """The name, what Purr is and its version, in the middle of the screen, in the theme's
+    colors."""
 
     DEFAULT_CSS = """
     SplashScreen { align: center middle; }
@@ -52,4 +60,5 @@ class SplashScreen(Screen):
             ("ᓚᘏᗢ", Style(color=end.rich_color, bold=True)), ("  " + TAGLINE, "dim")
         )
         lines: list[RenderableType] = [Align.center(line) for line in logo(start, end)]
-        return Group(*lines, Text(""), Align.center(tagline))
+        drawn = Text(version(), style="dim")
+        return Group(*lines, Text(""), Align.center(tagline), Align.center(drawn))
