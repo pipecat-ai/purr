@@ -16,16 +16,15 @@ It was first built to help review the pull requests sent to
 
 ## ✨ What it does
 
-- **Reviews PRs assigned to you**: a few at a time. Quick for small changes, full for risky
-  ones.
+- **Shows what's pending on you**: across your repos, PRs grouped by what they need from
+  you.
+- **Reviews PRs assigned to you**: on its own, a few at a time. Quick for small changes,
+  full for risky ones.
 - **Suggests what to review next**: from the PRs nobody has taken.
-- **Groups PRs by their needs**: what needs you comes first.
 - **Talks with you about PRs**: ask the agent anything, or comment on lines of the diff.
-- **Keeps the agent up to date**: it hears what's new on the PR, even while it works.
 - **Checks PRs against their base**: and against the other open PRs, so work that's
   already done, or under way elsewhere, shows up first.
-- **Acts with one key**: post a review, push a change, close a PR, open a new one, merge.
-- **Follows several repos at once**: the home screen lists them all.
+- **Fixes PRs when you ask**: a fix, a rebase or a new PR, pushed only once you say so.
 - **Asks before anything risky**: and the agents can run in a sandbox.
 
 ## 🚀 Setup
