@@ -4,7 +4,8 @@ The diff is the PR as it'll be once the commits are pushed: from the base to wha
 checked out there. The lines the commits changed are marked (``Line.unpushed``), so the
 agent's are told apart from the PR's. They're read from two diffs with no context: how
 the commits change the PR's files (``moved``), and how the PR changes its base
-(``pr_changes``).
+(``pr_changes``). After a rebase, the PR is the PR replayed where the diff starts (see
+``GitRepos.replayed``), so the base's latest isn't taken for the agent's.
 
 - A line the commits add is the agent's: one the diff adds, or one of the base's it
   keeps (the agent put back what the PR removed).

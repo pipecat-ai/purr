@@ -8,7 +8,7 @@ from loguru import logger
 from pipecat.bus import BusMessage
 from pipecat.workers.base_worker import BaseWorker
 
-from purr.git import GitRepos
+from purr.git import GitRepos, Local
 from purr.github import GitHub, GitHubError
 from purr.jobs import Failed, NotFound, handles
 from purr.messages import (
@@ -172,16 +172,26 @@ class GitWorker(BaseWorker):
             return None
         if (diff := await self._repos.local_diff(pr, local)) is None:
             return None
-        files = await self._repos.pr_files(pr, local)
-        moved, pr_changes, same_base = await asyncio.gather(
+        files, replayed = await asyncio.gather(
+            self._repos.pr_files(pr, local), self._repos.replayed(pr, local)
+        )
+        moved, agents, pr_changes, same_base = await asyncio.gather(
             self._repos.moved(pr, local, files),
-            self._repos.pr_changes(pr, local, files),
+            self._agents(pr, local, files, replayed),
+            self._repos.pr_changes(pr, local, files, upto=replayed),
             self._repos.same_base(pr, local),
         )
         return PRDiff(
             diff=diff[:MAX_DIFF_CHARS], unpushed=local.head, commits=local.commits, moved=moved,
-            pr_changes=pr_changes, same_base=same_base,
+            agents=agents, pr_changes=pr_changes, same_base=same_base,
         )  # fmt: skip
+
+    async def _agents(self, pr: PR, local: Local, files: list[str], replayed: str) -> str | None:
+        """What the agent's commits changed in the PR replayed where its diff with them
+        starts (see GitRepos.replayed); None if that's the PR's head (``moved`` has it)."""
+        if replayed == pr.head_sha:
+            return None
+        return await self._repos.moved(pr, local, files, since=replayed)
 
     @handles(GetFile)
     async def get_file(self, request: GetFile) -> FileText:

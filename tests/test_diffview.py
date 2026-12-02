@@ -241,6 +241,26 @@ def test_the_agents_lines_on_blue_with_a_bar_and_their_files_opened():
     assert "▌" not in theirs.text.plain
 
 
+def test_after_a_rebase_the_agents_lines_are_told_from_the_pr_replayed():
+    """After a rebase, the lines marked are those the agent changed in the PR replayed
+    where the diff starts, not every line that moved since the PR's head (main's)."""
+    from purr.messages import PRDiff
+    from purr.tui.diffview import _files
+
+    header = "diff --git a/a.txt b/a.txt\n"
+    diff = f"{header}--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n main\n+agent\n two\n"
+    moved = f"{header}@@ -0,0 +1,2 @@\n+main\n+agent\n"
+    agents = f"{header}@@ -1,0 +2 @@\n+agent\n"
+
+    def marked(**rebased) -> list[str]:
+        files = _files(PRDiff(diff=diff, unpushed="f00d", moved=moved, **rebased))
+        return [line.text for file in files for line in file.lines if line.unpushed]
+
+    assert marked() == [" main", "+agent"]  # not rebased: from the PR's head
+    assert marked(agents=agents) == ["+agent"]
+    assert marked(agents="") == []  # rebased, nothing else changed
+
+
 def test_only_what_the_language_marks_is_colored():
     from purr.tui.code import highlighted
 
