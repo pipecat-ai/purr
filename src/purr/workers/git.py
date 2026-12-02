@@ -172,9 +172,10 @@ class GitWorker(BaseWorker):
             return None
         if (diff := await self._repos.local_diff(pr, local)) is None:
             return None
+        files = await self._repos.pr_files(pr, local)
         moved, pr_changes, same_base = await asyncio.gather(
-            self._repos.moved(pr, local),
-            self._repos.pr_changes(pr, local),
+            self._repos.moved(pr, local, files),
+            self._repos.pr_changes(pr, local, files),
             self._repos.same_base(pr, local),
         )
         return PRDiff(

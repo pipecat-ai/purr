@@ -456,7 +456,7 @@ async def test_the_diff_has_what_the_agent_committed(tmp_path, upstream):
     assert diff and "-one" in diff and "+zero" in diff and "+two" in diff
     assert await repos.file_at(pr, "a.txt", fix) == "zero\ntwo\n"
     assert await repos.file_at(pr, "a.txt") == "two\n"  # the PR's head, as on GitHub
-    where = mover(await repos.moved(pr, local))
+    where = mover(await repos.moved(pr, local, await repos.pr_files(pr, local)))
     assert where("a.txt", 1) == 2  # "two": a line down, under the one it added
     assert where("b.txt", 1) == 1
 
@@ -468,9 +468,18 @@ async def test_the_diff_has_what_the_agent_committed(tmp_path, upstream):
     git(path, *me, "rebase", "-q", "FETCH_HEAD")
     rebased = git(path, "rev-parse", "HEAD")
     assert await repos.local(pr) == Local(rebased, 0)
-    diff = await repos.local_diff(pr, Local(rebased, 0))
+    local = Local(rebased, 0)
+    diff = await repos.local_diff(pr, local)
     assert diff and "+zero" in diff and "main.txt" not in diff
-    assert not await repos.same_base(pr, Local(rebased, 0))  # the base's lines moved
+    assert not await repos.same_base(pr, local)  # the base's lines moved
+    # Nor are main's new commits the agent's: only the PR's files are compared (a PR far
+    # behind showed main's 900 files as the agent's, and Purr froze laying them out).
+    files = await repos.pr_files(pr, local)
+    assert files == ["a.txt"]
+    moved = await repos.moved(pr, local, files)
+    pr_changes = await repos.pr_changes(pr, local, files)
+    assert "main.txt" not in moved + pr_changes
+    assert [file.path for file in mark_unpushed(parse(diff), moved, pr_changes)] == ["a.txt"]
 
     # The PR moved on (someone pushed): the worktree's of an older head, not its new one.
     git(upstream, "checkout", "-q", "feature")
@@ -502,8 +511,12 @@ async def test_the_diff_marks_what_the_agent_changed(tmp_path, upstream):
     assert local
     diff = await repos.local_diff(pr, local)
     assert diff
+    pr_files = await repos.pr_files(pr, local)
+    assert pr_files == ["a.txt", "keep.txt"]  # the PR's, and the one the agent changed
     files = mark_unpushed(
-        parse(diff), await repos.moved(pr, local), await repos.pr_changes(pr, local)
+        parse(diff),
+        await repos.moved(pr, local, pr_files),
+        await repos.pr_changes(pr, local, pr_files),
     )
     a, keep = files
     assert [(line.text, line.unpushed) for line in a.lines[1:]] == [

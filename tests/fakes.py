@@ -169,10 +169,13 @@ class FakeRepos:
         """From ``local_diffs``: PRRef -> the diff with what's local."""
         return getattr(self, "local_diffs", {}).get(pr.ref)
 
-    async def moved(self, pr, local):
+    async def pr_files(self, pr, local):
+        return ["every file"]
+
+    async def moved(self, pr, local, files):
         return getattr(self, "moves", {}).get(pr.ref, "")
 
-    async def pr_changes(self, pr, local):
+    async def pr_changes(self, pr, local, files):
         return getattr(self, "pr_changed", {}).get(pr.ref, "")
 
     async def same_base(self, pr, local):
