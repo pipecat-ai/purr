@@ -49,6 +49,7 @@ _VERDICT = {
     "approve": "Approve",
     "comment": "Comment",
     "push": "Push",
+    "close": "Close the PR",
 }
 
 

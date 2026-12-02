@@ -368,6 +368,8 @@ class FakeWriter:
         self.pr_edits: list[tuple] = []  # (comment_id, body)
         self.deleted: list[tuple] = []  # (comment_id, on_line)
         self.approved_runs: list[tuple] = []  # (repo, run_id)
+        self.closed: list = []  # refs
+        self.fail_close: list[str] = []  # errors to raise on closing, one per close
 
     async def submit_review(self, ref, *, event, body, comments, commit_id):
         from purr.actions import ActionError
@@ -398,6 +400,13 @@ class FakeWriter:
         if self.fail_with:
             raise ActionError(self.fail_with.pop(0))
         self.merges.append((ref, method, sha, email))
+
+    async def close(self, ref):
+        from purr.actions import ActionError
+
+        if self.fail_close:
+            raise ActionError(self.fail_close.pop(0))
+        self.closed.append(ref)
 
     async def approve_run(self, repo, run_id):
         """As GitHub does: the run starts, so the merge check has it running."""

@@ -262,7 +262,7 @@ async def test_migrating_a_v1_database_keeps_prs(tmp_path):
         assert pr is not None and pr.gh_state == GHState.OPEN
 
 
-async def test_actions_survive_the_migration_that_allows_pushes(tmp_path):
+async def test_actions_survive_the_migrations_that_allow_pushes_and_closes(tmp_path):
     path = tmp_path / "purr.db"
     before = next(i for i, script in enumerate(MIGRATIONS) if "pending_actions_new" in script)
     async with aiosqlite.connect(path) as db:
@@ -285,8 +285,10 @@ async def test_actions_survive_the_migration_that_allows_pushes(tmp_path):
         # Your verdicts start from what Purr posted.
         assert (await store.get_pr(ref)).verdict == Verdict(ActionKind.APPROVE, "s")
         assert await store.approved_head(ref) == "s"
+        assert (await store.get_pending_action("x1")).kind == ActionKind.APPROVE
         push = await store.add_pending_action(ref, kind=ActionKind.PUSH, description="Push")
-        assert [a.kind for a in await store.pending_actions(ref)] == [push.kind]
+        close = await store.add_pending_action(ref, kind=ActionKind.CLOSE, description="Close")
+        assert [a.kind for a in await store.pending_actions(ref)] == [push.kind, close.kind]
 
 
 async def test_your_own_prs_go_with_the_migration_that_drops_them(tmp_path):

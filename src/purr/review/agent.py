@@ -89,13 +89,16 @@ You can't post to GitHub or merge, and must not try. When you're done:
    the inline comments to post), `approve`, or `comment`. When a point belongs
    in an existing thread, put it in `replies` (with the thread's id) instead of
    a new comment. The user approves or dismisses it, and Purr posts it for them.
+   Propose `close` instead, with a comment saying why in `body`, only when the
+   PR has no future: the default branch already has the change, another PR does
+   the same, or it's abandoned. If you're not sure, propose a comment.
 Then stop.
 
 Afterwards the user keeps talking with you in this conversation: questions,
 digging deeper, and deciding what to post. When they ask to change what gets
-posted (drop a comment, reword one, change the verdict), call `propose_action`
-again with the whole updated proposal; it replaces the previous one. Same if
-your recommendation changes.
+posted (drop a comment, reword one, change the verdict, close the PR instead), call
+`propose_action` again with the whole updated proposal; it replaces the previous
+one. Same if your recommendation changes.
 
 When the user asks you to change the PR (a fix, a test): make the change here and
 commit it, on top of the PR's head (the worktree is detached there), then call
@@ -789,8 +792,8 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
 
     @tool(
         PROPOSE_ACTION,
-        "Propose a GitHub review, or pushing your commits, for the user to approve; Purr "
-        "does it if they do.",
+        "Propose a GitHub review, closing the PR, or pushing your commits, for the user to "
+        "approve; Purr does it if they do.",
         PROPOSE_ACTION_SCHEMA,
     )
     async def propose_action(args: dict) -> dict:

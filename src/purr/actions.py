@@ -2,9 +2,9 @@
 
 Purr writes to GitHub from here, and only when the user says so: a pending action
 they approved, a comment they saved (or changed, or deleted), a review they asked
-for (assigning them), a merge they confirmed, workflows they let run. Writes go
-through ``gh``, as the user; a push goes through git (``GitRepos.push``). An
-approval with nothing else to say is "LGTM".
+for (assigning them), a merge they confirmed, workflows they let run, a PR they
+closed. Writes go through ``gh``, as the user; a push goes through git
+(``GitRepos.push``). An approval with nothing else to say is "LGTM".
 """
 
 import asyncio
@@ -26,6 +26,10 @@ _REVIEW_EVENTS = {
 
 class ActionError(Exception):
     """GitHub refused or couldn't be reached."""
+
+
+class Commented(ActionError):
+    """A close whose comment went up, but not the close."""
 
 
 class GitHubWriter(Protocol):
@@ -53,6 +57,8 @@ class GitHubWriter(Protocol):
 
     async def approve_run(self, repo: str, run_id: int) -> None: ...
 
+    async def close(self, ref: PRRef) -> None: ...
+
 
 @dataclass
 class Posted:
@@ -76,15 +82,28 @@ async def execute(
     mine: Sequence[DraftComment] = (),
 ) -> Posted:
     """Post an approved action: the review, with your inline comments (``mine``) next to
-    the agent's, then any replies in existing threads.
+    the agent's, then any replies in existing threads. A close posts what it says that
+    way too, as a comment, then closes the PR.
 
     Raises ActionError if the review itself can't be posted. A reply that fails
     after the review went up is a warning instead, so retrying can't post the
     review twice.
     """
+    if action.kind == ActionKind.CLOSE:
+        return await _close(writer, action, head_sha, mine)
     event = _REVIEW_EVENTS.get(action.kind)
     if event is None:
         raise ActionError(f"Purr can't {action.kind.value.replace('_', ' ')} yet")
+    return await _post(writer, action, event, head_sha, mine)
+
+
+async def _post(
+    writer: GitHubWriter,
+    action: PendingAction,
+    event: str,
+    head_sha: str,
+    mine: Sequence[DraftComment],
+) -> Posted:
     replies = [
         r for r in action.payload.get("replies") or [] if r.get("thread_id") and r.get("body")
     ]
@@ -97,6 +116,28 @@ async def execute(
         except ActionError as e:
             warnings.append(f"A reply in a review thread didn't go through: {e}")
     return Posted(url=url, warnings=warnings)
+
+
+async def _close(
+    writer: GitHubWriter, action: PendingAction, head_sha: str, mine: Sequence[DraftComment]
+) -> Posted:
+    """What the close says, if anything (as GitHub's "Close with comment" does), then the
+    close. Raises Commented if the comment went up but the close didn't."""
+    posted = Posted(url="")
+    if _says_something(action.payload) or mine:
+        posted = await _post(writer, action, "COMMENT", head_sha, mine)
+    try:
+        await writer.close(action.pr)
+    except ActionError as e:
+        if posted.url:
+            raise Commented(str(e)) from e
+        raise
+    pr_url = f"https://github.com/{action.pr.repo}/pull/{action.pr.number}"
+    return Posted(url=posted.url or pr_url, warnings=posted.warnings)
+
+
+def _says_something(payload: dict) -> bool:
+    return any(payload.get(part) for part in ("body", "comments", "replies"))
 
 
 async def post_comments(writer: GitHubWriter, ref: PRRef, mine: Sequence[DraftComment]) -> str:
@@ -252,6 +293,10 @@ class GhWriter:
         """Let a workflow run GitHub holds for approval go ahead (a fork's PR, by a
         first-time contributor)."""
         await self._api(f"repos/{repo}/actions/runs/{run_id}/approve", {})
+
+    async def close(self, ref: PRRef) -> None:
+        """Close the PR, unmerged."""
+        await self._api(f"repos/{ref.repo}/pulls/{ref.number}", {"state": "closed"}, http="PATCH")
 
     async def _api(self, path: str, request: dict, *, http: str = "POST") -> dict:
         """A REST call, ``request`` its body."""
