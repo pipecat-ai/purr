@@ -82,12 +82,12 @@ proposes a push. Nothing goes to GitHub until you say so:
 | *Needs you* | Something to decide: a review to post, a question from the agent, a reply to you |
 | *To merge* | PRs you approved that are still open: `m` merges |
 | *Reviewing* | The agent is reviewing it |
-| *Review requested* | PRs asking for your review |
+| *Review requested* | Someone asked for your review |
 | *Up next* | A few PRs nobody has taken, picked for you |
 | *Waiting* | PRs you requested changes on (the author's turn), and your own PRs waiting for a review |
-| *Done* | PRs you reviewed that were merged or closed, the latest first |
+| *Done* | PRs you're done with: the latest 5 (`/` finds the rest) |
 | *Others reviewing* | PRs someone else has taken |
-| *Not reviewed* | The other open PRs |
+| *Not reviewed* | Open PRs nobody has taken |
 
 Your own PRs show up only when they're assigned to you. GitHub doesn't let you approve
 your own PR, so it waits for a reviewer: it goes to *To merge* once one approves it, and
