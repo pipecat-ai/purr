@@ -38,6 +38,7 @@ from purr.tui.lists import (
     pr_columns,
     pr_row,
     separated,
+    waiting_on,
 )
 from purr.tui.merge_box import settling
 from purr.tui.pr_keys import PRKeys
@@ -279,6 +280,8 @@ class RepoView(PRKeys):
             return self._up_next[key].why
         if pr.gh_state == GHState.CLOSED:
             return "closed"  # not merged
+        if listed == WAITING:
+            return waiting_on(pr)
         if listed != PRState.NEEDS_YOU:
             return ""
         state = self.purr_app.sessions.get(key)

@@ -405,13 +405,30 @@ def test_saying_something_on_the_pr_answers_everything_before():
     assert [reply.at for reply in replies_to("me", elsewhere)] == ["t2"]
 
 
-def test_no_search_lists_your_own_prs():
-    """You work on your own PRs elsewhere (in Claude Code, say): none of Purr's searches
-    lists them, the requests for your review aside (GitHub doesn't ask you to review yours)."""
+def test_your_own_prs_are_listed_only_when_assigned_to_you():
+    """You work on your own PRs elsewhere (in Claude Code, say): Purr's searches leave them
+    out, but for those assigned to you (one Purr opened for you, say). The requests for your
+    review needn't: GitHub doesn't ask you to review yours."""
     from purr.github import _ANY_REPO_SEARCHES
 
     searches = [*_ANY_REPO_SEARCHES.values(), OPEN_QUERY, UPDATED_QUERY]
-    assert [q for q in searches if "-author:@me" not in q] == [REQUESTED_QUERY]
+    assert [q for q in searches if "-author:@me" not in q] == [ASSIGNED_QUERY, REQUESTED_QUERY]
+
+
+def test_on_your_own_pr_everything_is_said_to_you():
+    """Opening it was your first word: what others say after it is said to you, in every
+    review thread and in reviews that say something. Bots still don't count."""
+    pr = conversation(
+        comments=[said("alice", "t2"), said("codecov", "t3", bot=True)],
+        reviews=[review("bob", "t4", "CHANGES_REQUESTED", "Needs a test"), review("bob", "t5")],
+        threads=[("bus.py", 42, [said("carol", "t6", "Race")])],
+    )
+    mine = {**pr, "author": {"login": "Me"}, "createdAt": "t1"}
+    assert [(reply.author, reply.at) for reply in replies_to("me", mine)] == [
+        ("alice", "t2"), ("bob", "t4"), ("carol", "t6"),
+    ]  # fmt: skip
+    assert replies_to("me", {**mine, "comments": {"nodes": [said("me", "t7")]}}) == []
+    assert replies_to("me", pr) == []  # someone else's: you haven't said anything
 
 
 def test_a_thread_youre_not_in_isnt_said_to_you():
@@ -424,12 +441,27 @@ def test_your_latest_verdict():
         nodes = [{"state": state, "commit": {"oid": oid}} for state, oid in reviews]
         return {"yourVerdict": {"nodes": nodes}}
 
-    assert verdict_of(reviewed(("APPROVED", "abc"))) == Verdict(ActionKind.APPROVE, "abc")
+    assert verdict_of("me", reviewed(("APPROVED", "abc"))) == Verdict(ActionKind.APPROVE, "abc")
     changes = Verdict(ActionKind.REQUEST_CHANGES, "def")
-    assert verdict_of(reviewed(("APPROVED", "abc"), ("CHANGES_REQUESTED", "def"))) == changes
-    assert verdict_of(reviewed(("DISMISSED", "abc"))) is None  # dismissed: none stands
-    assert verdict_of(reviewed()) is None
-    assert verdict_of({}) is None
+    assert verdict_of("me", reviewed(("APPROVED", "abc"), ("CHANGES_REQUESTED", "def"))) == changes
+    assert verdict_of("me", reviewed(("DISMISSED", "abc"))) is None  # dismissed: none stands
+    assert verdict_of("me", reviewed()) is None
+    assert verdict_of("me", {}) is None
+
+
+def test_your_own_prs_verdict_is_its_reviewers():
+    """You can't give your own PR a verdict: its reviewers' counts. A request for changes
+    stands till its reviewer approves; else the latest approval."""
+
+    def mine(*reviews: tuple[str, str, str]) -> dict:
+        nodes = [{"state": s, "submittedAt": at, "commit": {"oid": oid}} for s, at, oid in reviews]
+        return {"author": {"login": "Me"}, "reviewersVerdicts": {"nodes": nodes}}
+
+    approved = ("APPROVED", "t2", "def")
+    assert verdict_of("me", mine(approved)) == Verdict(ActionKind.APPROVE, "def")
+    changes = ("CHANGES_REQUESTED", "t1", "abc")
+    assert verdict_of("me", mine(approved, changes)) == Verdict(ActionKind.REQUEST_CHANGES, "abc")
+    assert verdict_of("me", mine()) is None
 
 
 async def test_where_you_stand_on_prs():

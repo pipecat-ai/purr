@@ -1652,7 +1652,7 @@ async def test_waiting_on_its_author_then_done_once_merged(tmp_path):
         await repo.reload()
 
         text = lambda: "\n".join(option_texts(app))  # noqa: E731
-        await until(pilot, lambda: "WAITING ON AUTHOR (1)" in text() and "DONE (2)" in text())
+        await until(pilot, lambda: "WAITING (1)" in text() and "DONE (2)" in text())
         assert text().index("Change alpha") < text().index("DONE (2)")
         assert "NEEDS YOU" not in text()  # merged: what waited on you is moot
         assert any("↩" in row and "Change alpha" in row for row in option_texts(app))

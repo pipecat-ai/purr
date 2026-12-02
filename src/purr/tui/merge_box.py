@@ -27,7 +27,8 @@ def render_merge(pr: PR, readiness: MergeReadiness, now: datetime | None = None)
     if readiness.email:  # yours to git in the repo
         text.append(" as ", style="bold").append(readiness.email)
     text.append("?", style="bold")
-    text.append(f"\n  ✓ you approved it at {check.head_sha[:7]}", style="green")
+    who = "approved" if readiness.yours else "you approved it"
+    text.append(f"\n  ✓ {who} at {check.head_sha[:7]}", style="green")
     concerns = readiness.concerns
     if settling(readiness):
         text.append_text(_waiting_lines(check, now or datetime.now(UTC)))

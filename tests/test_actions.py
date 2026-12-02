@@ -369,6 +369,15 @@ async def test_approving_with_nothing_proposed(setup):
     assert (await store.get_pr(REF)).state == PRState.DONE
 
 
+async def test_you_cant_approve_your_own_pr(setup):
+    store, writer, client, pending = setup
+    await request(client, DismissAction(action_id=pending.id), timeout=5)
+    await store.upsert_pr(replace(await store.get_pr(REF), authored=True))
+    with pytest.raises(Invalid, match="your own PR"):
+        await request(client, ApprovePR(pr=REF), timeout=5)
+    assert writer.reviews == []
+
+
 async def test_assigning_yourself(setup):
     store, writer, client, pending = setup
     assert await request(client, AssignMe(pr=REF), timeout=5) == Done()

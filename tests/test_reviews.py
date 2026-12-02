@@ -1257,6 +1257,31 @@ async def test_writing_tells_the_agent_who_replied_to_you(make):
 FIX = "e0b9581" + "0" * 33
 
 
+async def test_your_own_pr_gets_no_verdict_and_rests_after_its_review(make):
+    """GitHub doesn't let you approve your own PR or request changes: the agent can't
+    propose either, and with nothing else proposed, the reviewed PR waits for a review
+    (done) instead of needing your verdict."""
+    s = await make()
+    await s.store.upsert_pr(make_pr(authored=True))
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: s.client.of(ReviewFinished))
+    assert s.agent.refused == [
+        "It's the user's own PR: GitHub doesn't let them approve it or request changes. "
+        "Propose a comment instead."
+    ]
+    assert await s.store.pending_actions(REF) == []
+
+    async def rests(state: PRState) -> bool:
+        return await s.state() == state
+
+    await eventually(lambda: rests(PRState.DONE))
+
+    s.agent.proposes = (ActionKind.COMMENT, "Comment", {"body": "Note to self"})
+    await s.client.request(SendMessage(pr=REF, text="Say it"))
+    await eventually(lambda: s.store.pending_actions(REF))
+    await eventually(lambda: rests(PRState.NEEDS_YOU))
+
+
 async def test_the_agent_proposes_pushing_its_commits(make):
     s = await make()
     await s.store.upsert_pr(make_pr())

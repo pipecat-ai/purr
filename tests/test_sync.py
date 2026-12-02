@@ -40,6 +40,15 @@ def test_new_pool_and_assigned_prs():
     assert sorted(changes(plan)) == [(1, PRChange.POOLED), (7, PRChange.ASSIGNED)]
 
 
+def test_your_own_prs_only_when_assigned_to_you():
+    """One Purr opened for you, say. It's yours, so never in the pool."""
+    mine = replace(remote(7, assignees=("me",)), author="Me")
+    snapshot = Snapshot(open={"pipecat-ai/pipecat": []}, assigned=[mine], viewer="me")
+    [pr] = plan_sync([], snapshot, watched=WATCHED).upserts
+    assert pr.authored and pr.assigned_to_me and not pr.in_pool
+    assert not remote(1).to_pr("me").authored
+
+
 def test_a_pr_in_several_searches_is_all_they_say():
     # Assigned to you, and you commented on it: replies to you are read, as on any PR
     # you took part in (being assigned mustn't hide that).

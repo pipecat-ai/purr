@@ -79,10 +79,14 @@ proposes a push. Nothing goes to GitHub until you say so:
 | *Reviewing* | The agent is reviewing it |
 | *Review requested* | PRs asking for your review |
 | *Up next* | A few PRs nobody has taken, picked for you |
-| *Waiting on author* | PRs you requested changes on: the author's turn |
+| *Waiting* | PRs you requested changes on (the author's turn), and your own PRs waiting for a review |
 | *Done* | PRs you reviewed that were merged or closed, the latest first |
 | *Others reviewing* | PRs someone else has taken |
 | *Not reviewed* | The other open PRs |
+
+Your own PRs show up only when they're assigned to you. GitHub doesn't let you approve
+your own PR, so it waits for a reviewer: it goes to *To merge* once one approves it, and
+to *Needs you* if one requests changes.
 
 ### Deciding
 

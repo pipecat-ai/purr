@@ -31,6 +31,7 @@ from purr.models import (
     Severity,
     UpNext,
     Verdict,
+    changes_requested,
 )
 from purr.news import NEWS_KINDS, news
 
@@ -365,6 +366,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE pending_actions_new RENAME TO pending_actions;
     CREATE INDEX pending_actions_pr ON pending_actions (pr_id);
     """,
+    # Your own PRs are Purr's again when they're assigned to you (a PR Purr opened for
+    # you, say): it has to know they're yours, since you can't give them your verdict.
+    """
+    ALTER TABLE prs ADD COLUMN authored INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # "Needs you" first, then in-flight reviews, then the pool, then done.
@@ -427,6 +433,7 @@ def _pr(row: aiosqlite.Row) -> PR:
         assigned_to_me=bool(row["assigned_to_me"]),
         requested_from_me=bool(row["requested_from_me"]),
         involved=bool(row["involved"]),
+        authored=bool(row["authored"]),
         updated_at=row["updated_at"],
         created_at=row["created_at"],
         base=row["base"],
@@ -458,8 +465,8 @@ def _activity(row: aiosqlite.Row) -> Activity:
 _UPSERT_PR = """
     INSERT INTO prs (repo, number, title, author, url, head_sha, assigned_to_me, gh_state,
                      updated_at, created_at, assignees, base, author_association,
-                     requested_from_me, involved)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     requested_from_me, involved, authored)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (repo, number) DO UPDATE SET
         title = excluded.title,
         author = excluded.author,
@@ -473,7 +480,8 @@ _UPSERT_PR = """
         base = excluded.base,
         author_association = excluded.author_association,
         requested_from_me = excluded.requested_from_me,
-        involved = MAX(prs.involved, excluded.involved)  -- once you've taken part, you have
+        involved = MAX(prs.involved, excluded.involved),  -- once you've taken part, you have
+        authored = excluded.authored
 """
 
 
@@ -494,6 +502,7 @@ def _upsert_params(pr: PR) -> tuple:
         pr.author_association,
         int(pr.requested_from_me),
         int(pr.involved),
+        int(pr.authored),
     )
 
 
@@ -717,10 +726,11 @@ class Store:
 
     async def decided(self, ref: PRRef) -> bool:
         """Whether you gave your verdict on the PR as it is: approved it or requested changes,
-        at its head, on GitHub or through Purr."""
+        at its head, on GitHub or through Purr. On your own PR, whether a reviewer approved
+        it as it is."""
         pr = await self.get_pr(ref)
         if pr and pr.verdict and pr.verdict.head == pr.head_sha:
-            return True
+            return not pr.authored or pr.verdict.kind == ActionKind.APPROVE
         # Posted through Purr, even if a read of GitHub that began before says otherwise.
         row = await self._fetchone(
             f"{self._ACTION_SELECT} WHERE prs.repo = ? AND prs.number = ?"
@@ -732,9 +742,11 @@ class Store:
 
     async def done_without_verdict(self) -> list[PRRef]:
         """Open PRs that are done with no verdict of yours: done by the rule before (nothing
-        left to decide), or your verdict was dismissed, when they need one."""
+        left to decide), or your verdict was dismissed, when they need one. Not your own,
+        which wait for a review."""
         rows = await self._fetchall(
-            "SELECT repo, number FROM prs WHERE gh_state = ? AND state = ? AND verdict IS NULL",
+            "SELECT repo, number FROM prs"
+            " WHERE gh_state = ? AND state = ? AND verdict IS NULL AND NOT authored",
             (GHState.OPEN, PRState.DONE),
         )
         return [PRRef(row["repo"], row["number"]) for row in rows]
@@ -743,13 +755,19 @@ class Store:
         """Where the PR goes once no agent is at it. It needs you while something waits on
         you (a proposal, replies), its review failed, or until you give your verdict on it as
         it is (approve it or request changes: a comment isn't one); then it's done. Not
-        reviewed here: not reviewed."""
+        reviewed here: not reviewed. Your own PR, which you can't give your verdict, is done
+        (waiting for a review, or to merge) unless a reviewer requested changes on it as it
+        is: then it's your turn."""
         review = await self.latest_review(ref)
         if await self.waits_on_you(ref) or (review and review.status == ReviewStatus.FAILED):
             return PRState.NEEDS_YOU
         if await self.decided(ref):
             return PRState.DONE
-        return PRState.NOT_REVIEWED if review is None else PRState.NEEDS_YOU
+        if review is None:
+            return PRState.NOT_REVIEWED
+        pr = await self.get_pr(ref)
+        waiting = pr is not None and pr.authored and not changes_requested(pr)
+        return PRState.DONE if waiting else PRState.NEEDS_YOU
 
     async def running(self, ref: PRRef) -> bool:
         """An agent run on the PR is queued or under way."""

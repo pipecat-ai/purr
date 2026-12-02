@@ -494,6 +494,26 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
     ]
 
 
+def test_the_agent_is_told_when_the_pr_is_yours(tmp_path):
+    """GitHub doesn't let you approve your own PR or request changes on it."""
+    from dataclasses import replace
+
+    from purr.models import PR
+    from purr.review.agent import YOURS_SECTION, ClaudeReviewAgent
+
+    pr = PR(repo="a/b", number=1, title="t", author="me", url="u", head_sha="h", updated_at="")
+
+    def prompt(pr: PR) -> str:
+        options = ClaudeReviewAgent()._options(
+            pr=pr, worktree=tmp_path, session_id="s", resume=False, callbacks=None,
+            guidelines="", plugin=None, skill=None, plan=None, model=None,
+        )  # fmt: skip
+        return options.system_prompt["append"]
+
+    assert YOURS_SECTION not in prompt(pr)
+    assert YOURS_SECTION in prompt(replace(pr, authored=True))
+
+
 def test_whats_new_on_github_in_a_note_and_the_transcript():
     from purr.models import Remark
     from purr.review.agent import _as_entries, news_note

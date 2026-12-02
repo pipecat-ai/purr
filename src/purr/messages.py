@@ -265,7 +265,8 @@ class MergeReadiness:
     GitHub picks). ``rebase``: the agent can rebase it (a asks it to): it has conflicts,
     its branch takes your pushes, and it's been reviewed here, so there's a conversation
     to ask in. ``approve``: a approves it as it is, reviewed or not: you haven't, and
-    nothing's proposed on it to decide first."""
+    nothing's proposed on it to decide first. ``yours``: you opened it, so it's a
+    reviewer's approval it merges on."""
 
     check: MergeCheck
     blockers: list[str]  # no merging past these
@@ -273,6 +274,7 @@ class MergeReadiness:
     email: str = ""
     rebase: bool = False
     approve: bool = False
+    yours: bool = False
 
 
 @dataclass(kw_only=True)

@@ -96,7 +96,8 @@ def needs_you_for(
 ) -> str:  # fmt: skip
     """What a PR in Needs you waits on you for, in a few words, the most pressing first (as
     the decision box asks): the agent's question, its proposal (what a does), your
-    comments, replies, a failed review; else, your verdict."""
+    comments, replies, a failed review; else, your verdict (or, on your own PR, the
+    changes a reviewer requested)."""
     if ask:
         return f"Asks: {short(ask.description, 80)}"
     if proposal:
@@ -107,6 +108,8 @@ def needs_you_for(
         return replied(pr.replies)
     if failed:
         return "Review failed"
+    if pr.authored:
+        return "Changes requested"
     moved_on = pr.verdict is not None and pr.verdict.head != pr.head_sha
     return "New commits since your verdict" if moved_on else "No verdict yet"
 
@@ -374,7 +377,9 @@ def _verdict_question(pr: PR, state: SessionState) -> Text | None:
 def _verdict_due(pr: PR, review: Review | None, actions: list[PendingAction]) -> bool:
     """It waits for your verdict alone, with nothing proposed or said to you: in Needs you,
     reviewed; or not reviewed, since approving a PR needs no review (a simple one, you
-    can read yourself)."""
+    can read yourself). Never your own, which GitHub doesn't let you approve."""
+    if pr.authored:
+        return False
     alone = not actions and not pr.replies
     if pr.state == PRState.NOT_REVIEWED:
         as_it_is = pr.verdict is not None and pr.verdict.head == pr.head_sha
@@ -389,11 +394,12 @@ def _merge_question(pr: PR, state: SessionState) -> Text | None:
 
 
 def _merge_hint(pr: PR, state: SessionState) -> Text | None:
-    """You approved it as it is, and nothing else waits on you: it can be merged."""
+    """You approved it as it is (a reviewer did, if it's yours), and nothing else waits on
+    you: it can be merged."""
     if pr.gh_state != GHState.OPEN or not state.approved or state.approved != pr.head_sha:
         return None
     return Text.assemble(
-        ("You approved it.", "bold"),
+        ("It's approved." if pr.authored else "You approved it.", "bold"),
         ("\n[m] merge…", "bold"),
         ("   shows its checks and reviews first", "dim"),
     )
