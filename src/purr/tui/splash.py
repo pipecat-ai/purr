@@ -20,7 +20,7 @@ LOGO = (
     "██║     ╚██████╔╝██║  ██║██║  ██║",
     "╚═╝      ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝",
 )
-TAGLINE = "reviews your pull requests with Claude"
+TAGLINE = "A human-in-the-loop agentic code reviewer"
 
 
 def version() -> str:
