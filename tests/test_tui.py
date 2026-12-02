@@ -2386,6 +2386,54 @@ async def test_tab_shows_the_lines_around_the_changes(tmp_path):
         assert texts()[-1].endswith("⋯ 1 more line (tab)")
 
 
+async def test_e_opens_every_file_then_shows_them_whole_then_closes_them(tmp_path):
+    from purr.models import PRRef
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(7)]
+    ref = PRRef("pipecat-ai/pipecat", 7)
+    github.diffs[ref] = "".join(
+        f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+        f"@@ -3 +3 @@ def f():\n-old_{name}\n+new_{name}\n"
+        for name in ("a.py", "b.py", "gone.py")
+    )
+    github.files = {
+        ("pipecat-ai/pipecat", name): f"first_{name}\nsecond_{name}\nnew_{name}\nend_{name}\n"
+        for name in ("a.py", "b.py")
+    }  # gone.py can't be read
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: pr_ids(app) == [str(ref)])
+        await pilot.press("d")
+        view = app.main.repo.diff.view
+        await until(pilot, lambda: any(row.gap for row in view._rows))
+
+        def shown(text: str) -> bool:
+            return any(text in row.text.plain for row in view._rows)
+
+        # A short diff starts with its files open, but the conversation: e opens it too.
+        assert shown("new_a.py")
+        await until(pilot, lambda: "Open all" in footer(app))
+        await pilot.press("e")
+        await until(pilot, lambda: "Whole files" in footer(app))
+        assert not shown("first_a.py")
+        # Whole: the lines around the changes, from the files as they are in the PR. One
+        # that can't be read stays as it was.
+        await pilot.press("e")
+        await until(pilot, lambda: shown("first_a.py") and shown("end_b.py"))
+        assert shown("second_b.py") and not shown("first_gone.py")
+        await until(pilot, lambda: "Close all" in footer(app))
+        # Closed: every file a line, and opened again, the diff, not the whole files.
+        await pilot.press("e")
+        await until(pilot, lambda: "Open all" in footer(app))
+        assert not shown("new_a.py")
+        await pilot.press("e")
+        await until(pilot, lambda: shown("new_a.py") and "Whole files" in footer(app))
+        assert not shown("first_a.py")
+
+
 async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
     from purr.models import PRDetails, PRRef
     from purr.tui.dialogs import ConfirmScreen
