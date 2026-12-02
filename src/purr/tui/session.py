@@ -132,7 +132,8 @@ class SessionState:
     head: str = ""  # the PR's head when last shown: a new one, and the merge box goes
     mine: list[DraftComment] = field(default_factory=list)  # your comments, not posted yet
     actions: list[PendingAction] = field(default_factory=list)  # what it proposes, as last read
-    verdict_due: bool = False  # it waits for your verdict alone: a approves it
+    verdict_due: bool = False  # it waits for your verdict alone (see approves)
+    issues: bool = False  # its latest review found issues
     quote: Quote | None = None  # the lines of the diff you're asking about, if any
     suggestion: str = ""  # what you might ask next (purr.suggest)
     suggested_at: int | None = None  # how far the transcript was when it was asked for
@@ -161,7 +162,14 @@ class SessionState:
             return A_DOES[self.actions[0].kind]
         if self.mine:
             return "Post comments"
-        return "Approve PR" if self.verdict_due else ""
+        return "Approve PR" if self.approves else ""
+
+    @property
+    def approves(self) -> bool:
+        """a approves the PR: it waits for your verdict alone, and its review found no
+        issues. One that did (redundant, say) would be approved against what the agent
+        said: what to do instead is the agent's to propose, as you ask."""
+        return self.verdict_due and not self.issues
 
     @property
     def working(self) -> bool:
@@ -383,6 +391,11 @@ def _verdict_question(pr: PR, state: SessionState) -> Text | None:
             ("Not reviewed, and no verdict yet.", "bold"),
             ("\n[a] approve PR", "bold"),
             ("   with no review, or r has the agent review it", "dim"),
+        )
+    if state.issues:
+        return Text.assemble(
+            ("No verdict yet, and the review found issues.", "bold"),
+            ("\nAsk the agent to request changes, or to close it", "dim"),
         )
     return Text.assemble(
         ("No verdict yet.", "bold"),
@@ -778,6 +791,7 @@ class PRSession(Vertical):
         if state.head != pr.head_sha:  # new commits: where it stood for merging is moot
             state.merge, state.head = None, pr.head_sha
         state.verdict_due = _verdict_due(pr, review, actions)
+        state.issues = outcome.found
         details = self.purr_app.details.get(pr)
         self.query_one("#pr-header", Static).update(
             self._header(pr, review, outcome, state, details, up_next)
