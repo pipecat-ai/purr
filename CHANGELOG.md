@@ -7,56 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
-## [0.7.0] - 2026-12-01
-
-### Added
-
-- A review can propose closing a PR that isn't needed (main already has the
-  fix, or another PR does the same), with a comment saying why. `a` posts the
-  comment and closes the PR. To close one yourself, ask the agent to.
-  (PR [#81](https://github.com/pipecat-ai/purr/pull/81))
-
-- Ask the agent to open a new PR with its changes (when a PR's author is gone,
-  say). It commits them on a new branch and proposes the PR. `a` pushes the
-  branch, opens the PR as you and assigns it to you, and the agent then offers
-  to close the old PR.
-  (PR [#83](https://github.com/pipecat-ai/purr/pull/83))
-
-- Purr shows its name in big letters while it starts.
-  (PR [#87](https://github.com/pipecat-ai/purr/pull/87))
-
-- Purr's version shows on the splash and at the right of the top bar.
-  (PR [#88](https://github.com/pipecat-ai/purr/pull/88))
-
-### Changed
-
-- Your own PRs show up when they're assigned to you. GitHub doesn't let you
-  approve your own PR, so Purr goes by its reviewers: it waits in *Waiting*
-  (noted `on review`) until a reviewer approves it, then it's in *To merge*. If
-  a reviewer requests changes, it needs you. *Waiting on author* is now
-  *Waiting*, noted `on author` for PRs you requested changes on.
-  (PR [#82](https://github.com/pipecat-ai/purr/pull/82))
-
-### Fixed
-
-- After an upgrade that changes Purr's tools (like the new PR and close
-  proposals), an agent in a conversation from before didn't know about them:
-  Claude Code keeps showing a session the tools it began with. Now the agent is
-  told what they are on its next turn.
-  (PR [#84](https://github.com/pipecat-ai/purr/pull/84))
-
-- Right after a push from Purr, the PR's diff could show it as it was before
-  the push, and keep showing that. GitHub takes a moment to update a PR's diff
-  after a push; now the diff comes from Purr's own copy, which has what was
-  pushed.
-  (PR [#86](https://github.com/pipecat-ai/purr/pull/86))
-
-- Started inside a checkout of a watched repo, Purr opens that repo straight
-  away, instead of showing the repo list first and then jumping to it. A repo
-  with no PRs says so in its PR list (`No open PRs in …`, or `Looking for PRs in
-  …` before its first sync), instead of an empty list that looked broken.
-  (PR [#87](https://github.com/pipecat-ai/purr/pull/87))
-
 ## [0.6.0] - 2026-12-01
 
 ### Added
