@@ -108,6 +108,15 @@ them if they approve, as long as nobody pushed to it since. If they dismiss it, 
 drops your commits. If they ask you to rebase the PR (or to squash or reword its
 commits), do that here too: the push then replaces the branch's commits. Never run
 `git push` yourself.
+
+When the user asks for a new PR instead (the change as a PR of their own, when the
+PR's author is gone, say): make a worktree of your own off the latest base, outside
+this one (`git worktree add --detach /tmp/<name> refs/purr/heads/<base>`), make the
+change there and commit it, crediting the PR's author (a `Co-authored-by` trailer)
+when it builds on their work. Then call `propose_action` with kind `new_pr`: the
+`commit`, a new `branch` name, the PR's `title`, and its description in `body`. If
+they approve, Purr pushes the branch and opens the PR as them. Never run
+`gh pr create` yourself.
 """
 
 
@@ -283,6 +292,16 @@ def set_aside_in(message: str) -> list[str]:
     notes = _NOTE.match(message)
     aside = _SET_ASIDE.search(notes.group(0)) if notes else None
     return re.findall(r"“(.+?)”", aside.group(0)) if aside else []
+
+
+def opened_request(number: int) -> str:
+    """What a on a new PR's proposal writes to the agent for you, once the PR is open: the
+    PR it came from may not be needed any more. It shows in the thread as yours."""
+    return (
+        f"I opened #{number} with your change. If this PR isn't needed now, propose closing "
+        f"it, with a comment that thanks its author and points to #{number}. If it still is, "
+        "say why."
+    )
 
 
 def rebase_request(base: str) -> str:
@@ -782,6 +801,21 @@ def _findings(raw: list[dict]) -> list[Finding]:
     return findings
 
 
+# What a new PR's proposal says besides its body (the PR's description).
+_NEW_PR_FIELDS = ("commit", "branch", "base", "title")
+
+
+def proposed(args: dict) -> dict:
+    """What a proposal (``propose_action``'s arguments) would post: its body, inline
+    comments and thread replies; for a new PR, its commit, branch, base and title too."""
+    return {
+        "body": args.get("body", ""),
+        "comments": args.get("comments", []),
+        "replies": args.get("replies", []),
+        **{key: args[key] for key in _NEW_PR_FIELDS if args.get(key)},
+    }
+
+
 def _ok(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 
@@ -801,8 +835,8 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
 
     @tool(
         PROPOSE_ACTION,
-        "Propose a GitHub review, closing the PR, or pushing your commits, for the user to "
-        "approve; Purr does it if they do.",
+        "Propose a GitHub review, closing the PR, pushing your commits, or opening a new PR "
+        "with them, for the user to approve; Purr does it if they do.",
         PROPOSE_ACTION_SCHEMA,
     )
     async def propose_action(args: dict) -> dict:
@@ -810,13 +844,9 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
             kind = ActionKind(args.get("kind"))
         except ValueError:
             return {**_ok(f"Unknown kind {args.get('kind')!r}."), "is_error": True}
-        payload = {
-            "body": args.get("body", ""),
-            "comments": args.get("comments", []),
-            "replies": args.get("replies", []),
-        }
         try:
-            action_id = await callbacks.on_propose(kind, str(args.get("description", "")), payload)
+            description = str(args.get("description", ""))
+            action_id = await callbacks.on_propose(kind, description, proposed(args))
         except Refused as e:
             return {**_ok(f"Not proposed: {e}"), "is_error": True}
         return _ok(f"Proposed (action {action_id}). The user will approve or dismiss it.")

@@ -656,6 +656,71 @@ async def test_approving_a_push(tmp_path):
             await asyncio.wait_for(task, 5)
 
 
+async def test_opening_a_new_pr(tmp_path):
+    """The agent's commit, on a new branch in the repo, as a PR of yours, assigned to you:
+    listed as yours right away, and still while the searches don't list it yet."""
+    from purr.github import RemotePR
+
+    async with Store.connect(":memory:") as store:
+        await store.upsert_pr(
+            PR(repo=REF.repo, number=REF.number, title="Fix units", author="eric7h", url="u",
+               head_sha="abc", updated_at="2026-11-20T10:00:00Z", base="main")
+        )  # fmt: skip
+        review = await store.start_review(REF)
+        await store.finish_review(review.id, summary="Taken over", findings=[])
+        await store.set_pr_state(REF, PRState.NEEDS_YOU)
+        payload = {
+            "commit": "e0b9581", "branch": "fix/units-again", "base": "main",
+            "title": "Fix units", "body": "Takes over #2841.",
+            "commits": [{"sha": "e0b9581", "subject": "Fix units"}],
+        }  # fmt: skip
+        new = await store.add_pending_action(
+            REF, kind=ActionKind.NEW_PR, description="Open a PR", payload=payload
+        )
+        repos, writer, github = FakeRepos(tmp_path), FakeWriter(), FakeGitHub()
+        worker = GitHubWorker(store=store, github=github, writer=writer, repos=repos, interval=3600)
+        client = BaseWorker("client")
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker, client)
+        task = asyncio.create_task(runner.run(auto_end=False))
+        try:
+            # The branch went up, but GitHub didn't open the PR: trying again doesn't
+            # push it again.
+            writer.fail_open = ["Validation Failed"]
+            with pytest.raises(Failed, match="Couldn't open the PR: Validation Failed"):
+                await request(client, ApproveAction(action_id=new.id), timeout=5)
+            assert (await store.get_pending_action(new.id)).status == ActionStatus.PENDING
+
+            posted = await request(client, ApproveAction(action_id=new.id), timeout=5)
+            assert repos.branches == [(REF.repo, "e0b9581", "fix/units-again")]
+            assert writer.opened == [{
+                "repo": REF.repo, "head": "fix/units-again", "base": "main",
+                "title": "Fix units", "body": "Takes over #2841.",
+            }]  # fmt: skip
+            opened = PRRef(REF.repo, 7000)
+            assert posted.opened == str(opened) and posted.url.endswith("/pull/7000")
+            assert writer.assigned == [opened]
+            mine = await store.get_pr(opened)
+            assert mine.authored and mine.assigned_to_me and mine.head_sha == "e0b9581"
+            assert (await store.get_pr(REF)).state == PRState.NEEDS_YOU  # still yours to decide
+
+            # The searches don't list it yet: it isn't gone.
+            await worker.poll()
+            assert await store.get_pr(opened) is not None
+            # Once they have, it's like any other: unassigned from you, it goes.
+            listed = RemotePR(REF.repo, 7000, "Fix units", "me", "u", "e0b9581", "t",
+                              assignees=("me",))  # fmt: skip
+            github.assigned = [listed]
+            await worker.poll()
+            assert (await store.get_pr(opened)).assigned_to_me
+            github.assigned = []
+            await worker.poll()
+            assert await store.get_pr(opened) is None
+        finally:
+            await runner.end()
+            await asyncio.wait_for(task, 5)
+
+
 async def test_after_pushing_a_rebase_you_approve_it_again(tmp_path):
     """You'd approved it, then pushed the agent's rebase (it had conflicts): your approval
     was of the head before, so it needs you again, and approving is next, then merging."""

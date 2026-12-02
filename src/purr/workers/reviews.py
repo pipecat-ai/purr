@@ -172,6 +172,10 @@ class _Ask:
     )
 
 
+# What a new PR's proposal must say.
+_NEW_PR_NEEDS = ("commit", "branch", "title")
+
+
 class ReviewWorker(BaseWorker):
     """Runs reviews and follow-up turns, and records what they produce.
 
@@ -933,6 +937,8 @@ class ReviewWorker(BaseWorker):
             )
         if kind == ActionKind.PUSH:
             description, payload = await self._push_proposal(ref)
+        elif kind == ActionKind.NEW_PR:
+            description, payload = await self._new_pr_proposal(ref, payload)
         await self._dismiss_pending(ref)  # a new recommendation replaces the old one
         action = await self._store.add_pending_action(
             ref, kind=kind, description=description, payload=payload
@@ -978,6 +984,30 @@ class ReviewWorker(BaseWorker):
         n = payload["replaces"] = unpushed.replaces
         replaced = f"{n} commit{'s' if n != 1 else ''}"
         return f"Force-push {what} to {where}, replacing its {replaced}", payload
+
+    async def _new_pr_proposal(self, ref: PRRef, asked: dict) -> tuple[str, dict]:
+        """What opening a new PR with the agent's commit would do: which commits, on which
+        new branch, into which base (this PR's, unless it said). Raises Refused, saying
+        why, if it can't be."""
+        commit, branch, title = (str(asked.get(key) or "").strip() for key in _NEW_PR_NEEDS)
+        if not (commit and branch and title):
+            raise Refused("Say the PR's `commit`, a new `branch` name and its `title`.")
+        pr = await self._store.get_pr(ref)
+        if not (base := str(asked.get("base") or (pr.base if pr else "")).strip()):
+            raise Refused("Say the branch it merges into (`base`).")
+        try:
+            commits = await self._repos.new_branch(ref.repo, commit, branch, base)
+        except GitError as e:
+            raise Refused(str(e)) from e
+        payload = {
+            "commit": commits[0][0],
+            "branch": branch,
+            "base": base,
+            "title": title,
+            "body": str(asked.get("body") or ""),
+            "commits": [{"sha": sha, "subject": subject} for sha, subject in commits],
+        }
+        return f"Open a PR from {branch} into {base}: “{title}”", payload
 
     async def _pr_head(self, ref: PRRef) -> PRHead:
         """Where the PR's commits live, if you can push there. Raises Refused if not."""

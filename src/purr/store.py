@@ -371,6 +371,29 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE prs ADD COLUMN authored INTEGER NOT NULL DEFAULT 0;
     """,
+    # The agent can propose opening a new PR. The table again, this time with no CHECK on
+    # the kind: Purr reads it as an ActionKind, so the next kind needs no new table.
+    """
+    CREATE TABLE pending_actions_new (
+        id          TEXT PRIMARY KEY,
+        pr_id       INTEGER NOT NULL REFERENCES prs (id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        description TEXT NOT NULL,
+        payload     TEXT NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'dismissed', 'executed', 'failed')),
+        created_at  TEXT NOT NULL,
+        resolved_at TEXT,
+        posted_head TEXT
+    );
+    INSERT INTO pending_actions_new
+        SELECT id, pr_id, kind, description, payload, status, created_at, resolved_at,
+               posted_head
+        FROM pending_actions;
+    DROP TABLE pending_actions;
+    ALTER TABLE pending_actions_new RENAME TO pending_actions;
+    CREATE INDEX pending_actions_pr ON pending_actions (pr_id);
+    """,
 ]
 
 # "Needs you" first, then in-flight reviews, then the pool, then done.

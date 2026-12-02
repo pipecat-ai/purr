@@ -43,7 +43,7 @@ PROPOSE_ACTION_SCHEMA = {
     "properties": {
         "kind": {
             "type": "string",
-            "enum": ["request_changes", "approve", "comment", "close", "push"],
+            "enum": ["request_changes", "approve", "comment", "close", "push", "new_pr"],
             "description": (
                 "What to propose, for the user to approve or dismiss in Purr (nothing is "
                 "posted until they do): the GitHub review to submit. Or `close`: close "
@@ -51,14 +51,32 @@ PROPOSE_ACTION_SCHEMA = {
                 "replies) as a comment saying why. Or `push`, once you've committed a "
                 "change the user asked for: the commits you made here go to the PR's "
                 "branch, or replace its commits if you rebased it (Purr describes it; "
-                "the other fields don't apply)."
+                "the other fields don't apply). Or `new_pr`, once you've committed a "
+                "change the user asked for as a new PR: `commit` goes to a new `branch` "
+                "in the repo, and a PR from it into `base` opens as the user, with "
+                "`title`, and `body` as its description."
             ),
         },
         "description": {
             "type": "string",
             "description": "One line for the user, e.g. 'Post 3 comments and request changes'.",
         },
-        "body": {"type": "string", "description": "The review's overall comment, if any."},
+        "body": {
+            "type": "string",
+            "description": (
+                "The review's overall comment, if any; for `new_pr`, the PR's description."
+            ),
+        },
+        "commit": {"type": "string", "description": "For `new_pr`: the commit (its sha)."},
+        "branch": {
+            "type": "string",
+            "description": "For `new_pr`: the new branch's name, which mustn't exist yet.",
+        },
+        "base": {
+            "type": "string",
+            "description": "For `new_pr`: the branch it merges into (default: this PR's).",
+        },
+        "title": {"type": "string", "description": "For `new_pr`: the PR's title."},
         "comments": {
             "type": "array",
             "description": "Inline comments to post with the review.",

@@ -3,7 +3,7 @@
 Purr writes to GitHub from here, and only when the user says so: a pending action
 they approved, a comment they saved (or changed, or deleted), a review they asked
 for (assigning them), a merge they confirmed, workflows they let run, a PR they
-closed. Writes go through ``gh``, as the user; a push goes through git
+closed or opened. Writes go through ``gh``, as the user; a push goes through git
 (``GitRepos.push``). An approval with nothing else to say is "LGTM".
 """
 
@@ -58,6 +58,10 @@ class GitHubWriter(Protocol):
     async def approve_run(self, repo: str, run_id: int) -> None: ...
 
     async def close(self, ref: PRRef) -> None: ...
+
+    async def open_pr(
+        self, repo: str, *, head: str, base: str, title: str, body: str
+    ) -> tuple[int, str]: ...
 
 
 @dataclass
@@ -297,6 +301,15 @@ class GhWriter:
     async def close(self, ref: PRRef) -> None:
         """Close the PR, unmerged."""
         await self._api(f"repos/{ref.repo}/pulls/{ref.number}", {"state": "closed"}, http="PATCH")
+
+    async def open_pr(
+        self, repo: str, *, head: str, base: str, title: str, body: str
+    ) -> tuple[int, str]:
+        """Open a PR from ``head`` (a branch in the repo) into ``base``, as you: its number
+        and URL."""
+        request = {"title": title, "head": head, "base": base, "body": body}
+        result = await self._api(f"repos/{repo}/pulls", request)
+        return int(result["number"]), result.get("html_url", "")
 
     async def _api(self, path: str, request: dict, *, http: str = "POST") -> dict:
         """A REST call, ``request`` its body."""

@@ -494,6 +494,19 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
     ]
 
 
+def test_what_a_proposal_says():
+    from purr.review.agent import proposed
+
+    assert proposed({"kind": "comment", "body": "Why?"}) == {
+        "body": "Why?", "comments": [], "replies": [],
+    }  # fmt: skip
+    new_pr = {"kind": "new_pr", "commit": "e0b9581", "branch": "fix/obs", "title": "T"}
+    assert proposed({**new_pr, "body": "D"}) == {
+        "body": "D", "comments": [], "replies": [],
+        "commit": "e0b9581", "branch": "fix/obs", "title": "T",
+    }  # fmt: skip
+
+
 def test_the_agent_is_told_when_the_pr_is_yours(tmp_path):
     """GitHub doesn't let you approve your own PR or request changes on it."""
     from dataclasses import replace

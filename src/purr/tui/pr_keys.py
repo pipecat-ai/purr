@@ -33,7 +33,7 @@ from purr.messages import (
     StopAgent,
 )
 from purr.models import PR, ActionKind, GHState, PRRef, ReviewStatus
-from purr.review.agent import claude_code_command, rebase_request
+from purr.review.agent import claude_code_command, opened_request, rebase_request
 from purr.tui.dialogs import AlwaysScreen, ConfirmScreen, NoticeScreen
 from purr.tui.merge_box import can_approve, can_rebase, can_run_ci, settling
 from purr.tui.session import PRSession, SessionState
@@ -89,8 +89,9 @@ _DOING = {
     ActionKind.APPROVE: "Approving",
     ActionKind.MERGE: "Merging",
     ActionKind.CLOSE: "Closing",
+    ActionKind.NEW_PR: "Opening",
 }
-_DONE = {ActionKind.PUSH: "Pushed", ActionKind.CLOSE: "Closed"}
+_DONE = {ActionKind.PUSH: "Pushed", ActionKind.CLOSE: "Closed", ActionKind.NEW_PR: "Opened"}
 # After these, your part's done: the cursor moves on to what's next.
 _MOVES_ON = (ActionKind.REQUEST_CHANGES, ActionKind.CLOSE)
 
@@ -246,6 +247,8 @@ class PRKeys(PurrView):
         self._move_on(pr, done) if post.moves_on else self.notify(done)
         for warning in posted.warnings:
             self.notify(warning, severity="warning")
+        if posted.opened:  # the PR it came from may not be needed now: the agent says
+            await self.session.write(pr, opened_request(PRRef.parse(posted.opened).number))
 
     async def _to_post(self, pr: PR, state: SessionState) -> "_Post | None":
         """What a does: the agent's proposal (a review, with your comments, a close or a

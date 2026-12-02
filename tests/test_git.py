@@ -578,6 +578,37 @@ async def test_pushing_the_commits_made_in_a_worktree(tmp_path, upstream):
     assert git(upstream, "rev-parse", "feature") == fix
 
 
+async def test_a_new_branch_for_a_new_pr(tmp_path, upstream):
+    """The agent's commit, off main, as a new branch in the repo: what it brings, and
+    pushing it, only if there's no branch by that name (twice, it's there already)."""
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    ref = PRRef("a/b", 7)
+    path = await repos.checkout(ref, git(upstream, "rev-parse", "feature"))
+    main = git(upstream, "rev-parse", "main")
+    git(path, "checkout", "-q", "--detach", main)
+    (path / "b.txt").write_text("new\n")
+    git(path, "add", "b.txt")
+    git(path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "Add b")
+    fix = git(path, "rev-parse", "HEAD")
+
+    assert await repos.new_branch("a/b", fix[:7], "fix/b", "main") == [(fix, "Add b")]
+    with pytest.raises(GitError, match="no commit"):
+        await repos.new_branch("a/b", "f00d" * 10, "fix/b", "main")
+    with pytest.raises(GitError, match="won't do"):
+        await repos.new_branch("a/b", fix, "fix..b", "main")
+    with pytest.raises(GitError, match="feature is on GitHub already"):
+        await repos.new_branch("a/b", fix, "feature", "main")
+    with pytest.raises(GitError, match="main has all of"):
+        await repos.new_branch("a/b", main, "fix/b", "main")
+
+    await repos.push_branch("a/b", fix, "fix/b")
+    assert git(upstream, "rev-parse", "refs/heads/fix/b") == fix
+    await repos.push_branch("a/b", fix, "fix/b")  # an earlier try got that far
+    with pytest.raises(GitError):  # someone else's, by that name: never replaced
+        await repos.push_branch("a/b", main, "fix/b")
+    assert git(upstream, "rev-parse", "refs/heads/fix/b") == fix
+
+
 async def test_merging_main_into_a_pr_is_one_commit_to_push(tmp_path, upstream):
     """What a merge brings from main is main's already: what's pushed is the merge (and what
     was committed on the branch), not every commit main had since."""

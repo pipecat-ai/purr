@@ -204,6 +204,20 @@ class FakeRepos:
             raise error
         self.pushed = [*getattr(self, "pushed", []), (ref, commit, repo, branch, onto)]
 
+    async def new_branch(self, repo, commit, branch, base):
+        """From ``commits_made``, as unpushed; ``new_branch_error`` raises."""
+        if isinstance(error := getattr(self, "new_branch_error", None), Exception):
+            raise error
+        return list(getattr(self, "commits_made", []))
+
+    async def push_branch(self, repo, commit, branch):
+        """Records ``(repo, commit, branch)`` in ``branches``, once: there already at that
+        commit, nothing happens, as in GitRepos. ``push_error`` raises."""
+        if isinstance(error := getattr(self, "push_error", None), Exception):
+            raise error
+        if (repo, commit, branch) not in getattr(self, "branches", []):
+            self.branches = [*getattr(self, "branches", []), (repo, commit, branch)]
+
     async def drop(self, ref, onto):
         """Records ``(ref, onto)`` in ``dropped``, to tell the agent (take_dropped);
         ``drop_error`` raises."""
@@ -370,6 +384,8 @@ class FakeWriter:
         self.approved_runs: list[tuple] = []  # (repo, run_id)
         self.closed: list = []  # refs
         self.fail_close: list[str] = []  # errors to raise on closing, one per close
+        self.opened: list[dict] = []  # PRs it opened: repo, head, base, title, body
+        self.fail_open: list[str] = []  # errors to raise on opening, one per PR
 
     async def submit_review(self, ref, *, event, body, comments, commit_id):
         from purr.actions import ActionError
@@ -400,6 +416,16 @@ class FakeWriter:
         if self.fail_with:
             raise ActionError(self.fail_with.pop(0))
         self.merges.append((ref, method, sha, email))
+
+    async def open_pr(self, repo, *, head, base, title, body):
+        """Numbered from 7000, in the order opened."""
+        from purr.actions import ActionError
+
+        if self.fail_open:
+            raise ActionError(self.fail_open.pop(0))
+        self.opened.append({"repo": repo, "head": head, "base": base, "title": title, "body": body})
+        number = 6999 + len(self.opened)
+        return number, f"https://github.com/{repo}/pull/{number}"
 
     async def close(self, ref):
         from purr.actions import ActionError
