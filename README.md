@@ -61,6 +61,11 @@ When a PR isn't needed (main already has the fix, or another PR does the same), 
 agent proposes closing it, with a comment saying why. `a` posts the comment and closes
 the PR. To close one yourself, ask the agent to.
 
+When a PR can't be fixed on its own branch (its author is gone, say), ask the agent to
+open a new PR with its changes. It commits them on a new branch and proposes the PR. `a`
+pushes the branch, opens the PR as you and assigns it to you. The agent then offers to
+close the old one.
+
 You can also ask the agent to change the PR. It commits the change on your machine and
 proposes a push. Nothing goes to GitHub until you say so:
 
@@ -95,6 +100,7 @@ to *Needs you* if one requests changes.
 | A review the agent proposes | Post it, as you | Dismiss it |
 | A push the agent proposes | Push it | Drop the agent's commits |
 | A close the agent proposes | Post its comment and close the PR | Dismiss it |
+| A new PR the agent proposes | Push its branch and open the PR, as you | Dismiss it |
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |

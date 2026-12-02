@@ -94,6 +94,7 @@ class UnwatchRepo(Request[Done]):
 class Posted:
     url: str
     warnings: list[str] = field(default_factory=list)
+    opened: str = ""  # the PR it opened (``owner/repo#N``), if it opened one
 
 
 @dataclass(kw_only=True)

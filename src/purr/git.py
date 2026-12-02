@@ -534,6 +534,52 @@ class GitRepos:
                 f"{commit}:refs/heads/{branch}",
             )
 
+    async def new_branch(
+        self, repo: str, commit: str, branch: str, base: str
+    ) -> list[tuple[str, str]]:
+        """What a new PR from ``branch``, at ``commit``, into ``base`` (fetched now) would
+        bring: its commits, newest first (``(sha, subject)``; a merge is one). Raises
+        GitError if the commit isn't in the clone, the branch name won't do, the branch is
+        on GitHub already, or ``base`` has all of it."""
+        clone = self.clone_path(repo)
+        try:
+            sha = await self._git(clone, "rev-parse", "--verify", f"{commit}^{{commit}}")
+        except GitError as e:
+            raise GitError(f"There's no commit {commit} here: commit the change first.") from e
+        try:
+            await self._git(clone, "check-ref-format", "--branch", branch)
+        except GitError as e:
+            raise GitError(f"{branch} won't do as a branch name.") from e
+        if await self.branch_head(repo, branch):
+            raise GitError(f"{branch} is on GitHub already: pick another name.")
+        commits = await self._log(clone, await self._fetch_base(repo, base), sha.strip())
+        if not commits:
+            raise GitError(f"{base or 'The base'} has all of {commit[:7]} already.")
+        return commits
+
+    async def branch_head(self, repo: str, branch: str) -> str | None:
+        """Where ``branch`` is in the repo on GitHub (``origin``), if it's there."""
+        listed = await self._git(
+            self.clone_path(repo), "ls-remote", "origin", f"refs/heads/{branch}"
+        )
+        return listed.split()[0] if listed.strip() else None
+
+    async def push_branch(self, repo: str, commit: str, branch: str) -> None:
+        """A new branch in the repo itself, at ``commit``: only if there's none by that
+        name (a lease on its not being there). There at ``commit`` already (an earlier try
+        got that far): nothing to do. Raises GitError if refused."""
+        if await self.branch_head(repo, branch) == commit:
+            return
+        async with self._lock(repo):
+            await self._git(
+                self.clone_path(repo),
+                "push",
+                "--quiet",
+                f"--force-with-lease=refs/heads/{branch}:",
+                "origin",
+                f"{commit}:refs/heads/{branch}",
+            )
+
     # -- Open PRs, for their diffs ------------------------------------------------------
 
     @staticmethod

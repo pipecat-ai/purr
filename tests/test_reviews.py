@@ -1257,6 +1257,37 @@ async def test_writing_tells_the_agent_who_replied_to_you(make):
 FIX = "e0b9581" + "0" * 33
 
 
+async def test_the_agent_proposes_a_new_pr(make):
+    """Purr says what it'd bring, from the clone, whatever the agent said; into this PR's
+    base unless it says. It must say the commit, the branch and the title."""
+    s = await make()
+    await s.store.upsert_pr(make_pr(base="main"))
+    s.repos.commits_made = [(FIX, "Set up observers added at runtime")]
+    s.agent.proposes = (ActionKind.NEW_PR, "Open it", {"commit": FIX[:7], "branch": "fix/obs"})
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: s.client.of(ReviewFinished))
+    assert s.agent.refused == ["Say the PR's `commit`, a new `branch` name and its `title`."]
+
+    asked = {"commit": FIX[:7], "branch": "fix/obs", "title": "Set up observers", "body": "Hi"}
+    s.agent.proposes = (ActionKind.NEW_PR, "Open it", asked)
+    await s.client.request(SendMessage(pr=REF, text="Open a new PR"))
+    await eventually(lambda: s.store.pending_actions(REF))
+    [new] = await s.store.pending_actions(REF)
+    assert new.description == "Open a PR from fix/obs into main: “Set up observers”"
+    assert new.payload == {
+        "commit": FIX, "branch": "fix/obs", "base": "main", "title": "Set up observers",
+        "body": "Hi", "commits": [{"sha": FIX, "subject": "Set up observers added at runtime"}],
+    }  # fmt: skip
+
+    # What git says won't do, the agent's told.
+    from purr.git import GitError
+
+    s.repos.new_branch_error = GitError("fix/obs is on GitHub already: pick another name.")
+    await s.client.request(SendMessage(pr=REF, text="Again"))
+    await eventually(lambda: len(s.agent.refused) == 2)
+    assert s.agent.refused[-1] == "fix/obs is on GitHub already: pick another name."
+
+
 async def test_your_own_pr_gets_no_verdict_and_rests_after_its_review(make):
     """GitHub doesn't let you approve your own PR or request changes: the agent can't
     propose either, and with nothing else proposed, the reviewed PR waits for a review

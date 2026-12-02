@@ -153,6 +153,23 @@ def test_a_proposed_close_says_a_closes_it():
     assert "its comment's up already, so a only closes it" in _decision(pr, state).plain
 
 
+def test_a_proposed_new_pr_lists_its_commits():
+    from purr.tui.session import _decision
+
+    pr = PR("a/b", 1, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    payload = {"commits": [{"sha": "e0b9581aaa", "subject": "Set up observers"}]}
+    new = PendingAction(
+        "1", pr.ref, ActionKind.NEW_PR, "Open a PR from fix/obs into main: “Set up observers”",
+        "", payload,
+    )  # fmt: skip
+    assert _decision(pr, SessionState(actions=[new])).plain.splitlines() == [
+        "Open a PR from fix/obs into main: “Set up observers”?",
+        "  e0b9581 Set up observers",
+        "[a] open PR   [x] dismiss   pushes the branch, then opens the PR as you, assigned to you",
+    ]
+    assert SessionState(actions=[new]).a_does() == "Open PR"
+
+
 def test_what_a_pr_needs_you_for():
     pr = PR("a/b", 1, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
     ask = PermissionRequest(

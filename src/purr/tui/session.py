@@ -87,6 +87,7 @@ A_DOES = {
     ActionKind.PUSH: "Push",
     ActionKind.MERGE: "Merge",
     ActionKind.CLOSE: "Close PR",
+    ActionKind.NEW_PR: "Open PR",
 }
 
 
@@ -303,6 +304,8 @@ def _proposal_question(pr: PR, state: SessionState) -> Text | None:
     action = state.actions[0]
     if action.kind == ActionKind.PUSH:
         return _push_question(action)
+    if action.kind == ActionKind.NEW_PR:
+        return _new_pr_question(action)
     comments = len(action.payload.get("comments") or [])
     plural = "s" if comments != 1 else ""
     detail = f" · {comments} inline comment{plural}" if comments else ""
@@ -322,9 +325,25 @@ def _lower_first(label: str) -> str:
     return label[:1].lower() + label[1:]
 
 
-def _push_question(action: PendingAction, shown: int = 3) -> Text:
+def _push_question(action: PendingAction) -> Text:
     """The agent proposes pushing the commits it made: which, the latest few. x drops
     them."""
+    text = _commits_question(action)
+    text.append("\n[a] push   [x] drop", style="bold")
+    text.append("   d shows them first · pushed only if nobody pushed to it since", style="dim")
+    return text
+
+
+def _new_pr_question(action: PendingAction) -> Text:
+    """The agent proposes opening a PR of yours with a commit it made: which commits."""
+    text = _commits_question(action)
+    text.append("\n[a] open PR   [x] dismiss", style="bold")
+    text.append("   pushes the branch, then opens the PR as you, assigned to you", style="dim")
+    return text
+
+
+def _commits_question(action: PendingAction, shown: int = 3) -> Text:
+    """What's proposed, and its commits: the latest few."""
     commits = action.payload.get("commits") or []
     text = Text(f"{action.description}?", style="bold")
     for commit in commits[:shown]:
@@ -332,8 +351,6 @@ def _push_question(action: PendingAction, shown: int = 3) -> Text:
         text.append(short(str(commit.get("subject", "")), 110))
     if len(commits) > shown:
         text.append(f"\n  and {len(commits) - shown} before", style="dim")
-    text.append("\n[a] push   [x] drop", style="bold")
-    text.append("   d shows them first · pushed only if nobody pushed to it since", style="dim")
     return text
 
 

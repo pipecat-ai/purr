@@ -63,6 +63,7 @@ class ActionKind(StrEnum):
     MERGE = "merge"
     PUSH = "push"  # the commits it made in the PR's worktree, to the PR's branch
     CLOSE = "close"  # close the PR, after a comment saying why, if it has one
+    NEW_PR = "new_pr"  # a commit the agent made, on a new branch, as a PR of the user's
 
     @property
     def verdict(self) -> bool:

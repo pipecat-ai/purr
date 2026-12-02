@@ -84,6 +84,8 @@ from purr.sync import Change, SyncPlan, missing_reviewed, moved_reviewed, not_op
 FULL_SYNC_EVERY = 15 * 60
 # Search indexing lags a little behind GitHub, so incremental windows overlap.
 INCREMENTAL_OVERLAP = timedelta(minutes=5)
+# A PR Purr opened isn't gone while the searches don't list it yet, for this long.
+OPENED_GRACE = 10 * 60
 
 
 def _since(synced_at: str) -> str:
@@ -167,6 +169,7 @@ class GitHubWorker(BaseWorker):
         # Followed PRs whose replies to read on the next poll; None: all of them.
         self._replies_due: set[PRRef] | None = None
         self._said: dict[PRRef, list[Remark]] = {}  # what's said on each, as last read
+        self._opened: dict[PRRef, float] = {}  # PRs Purr opened -> when (time.monotonic())
 
     async def on_activated(self, args: dict | None) -> None:
         await super().on_activated(args)
@@ -214,7 +217,7 @@ class GitHubWorker(BaseWorker):
         watched = [repo.name for repo in repos]
         first_sync = {repo.name for repo in repos if repo.synced_at is None}
         snapshot = await self._snapshot(repos, first_sync)
-        current = await self._store.open_prs()
+        current = self._listed_yet(await self._store.open_prs(), snapshot)
         # Merged or closed, yet in the searches (they lag): open again only if it says so.
         closed = await self._store.closed_among(not_open(current, snapshot))
         # Gone from the searches, or a new head in them: what the PRs themselves say.
@@ -237,6 +240,18 @@ class GitHubWorker(BaseWorker):
             self._last_full_sync[name] = now
         await self._store.mark_synced([*snapshot.open, *snapshot.updates], at=started)
         return current, plan
+
+    def _listed_yet(self, current: list[PR], snapshot: Snapshot) -> list[PR]:
+        """The store's open PRs, but those Purr just opened that the searches don't list
+        yet: they lag, and those aren't gone."""
+        listed = {pr.ref for pr in snapshot.assigned or []}
+        now = time.monotonic()
+        self._opened = {
+            ref: at
+            for ref, at in self._opened.items()
+            if ref not in listed and now - at < OPENED_GRACE
+        }
+        return [pr for pr in current if pr.ref not in self._opened]
 
     async def _snapshot(self, repos: list[Repo], first_sync: set[str]) -> Snapshot:
         """Search GitHub: everything in repos due a full sync, what changed in the rest."""
@@ -474,7 +489,11 @@ class GitHubWorker(BaseWorker):
         )
         if action is None:
             raise NotFound("That action was already decided, or doesn't exist")
-        carry_out = {ActionKind.PUSH: self._push, ActionKind.CLOSE: self._close}
+        carry_out = {
+            ActionKind.PUSH: self._push,
+            ActionKind.CLOSE: self._close,
+            ActionKind.NEW_PR: self._open_pr,
+        }
         posted = await carry_out.get(action.kind, self._post)(action)
         await self._resolved(action.pr, action_id, approved=True)
         return posted
@@ -526,6 +545,45 @@ class GitHubWorker(BaseWorker):
         posted = await self._post(action)
         await self._ended(action.pr, GHState.CLOSED)
         return posted
+
+    async def _open_pr(self, action: PendingAction) -> Posted:
+        """Push the agent's commit to a new branch in the repo, and open a PR from it, as
+        you, assigned to you, so Purr lists it as yours. If either fails, the proposal
+        waits again: trying again pushes only if the branch isn't there yet."""
+        new, repo = action.payload, action.pr.repo
+        try:
+            if self._repos is None:
+                raise GitError("Purr can't push from here")
+            await self._repos.push_branch(repo, new["commit"], new["branch"])
+            number, url = await self._writer.open_pr(
+                repo, head=new["branch"], base=new["base"], title=new["title"], body=new["body"]
+            )
+        except (GitError, ActionError) as e:
+            await self._retry_later(action)
+            raise Failed(f"Couldn't open the PR: {e}") from e
+        await self._store.transition_action(
+            action.id, expected=ActionStatus.APPROVED, new=ActionStatus.EXECUTED
+        )
+        opened = PRRef(repo, number)
+        try:
+            await self._writer.assign_self(opened)
+        except ActionError as e:
+            return Posted(url=url, warnings=[f"Couldn't assign you: {e}"], opened=str(opened))
+        await self._list_opened(opened, new, url)
+        return Posted(url=url, opened=str(opened))
+
+    async def _list_opened(self, ref: PRRef, new: dict, url: str) -> None:
+        """A PR you just opened, assigned to you, in the list right away: the searches lag."""
+        me = await self._github.viewer_login()
+        now = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+        pr = PR(
+            repo=ref.repo, number=ref.number, title=new["title"], author=me, url=url,
+            head_sha=new["commit"], updated_at=now, created_at=now, base=new["base"],
+            assignees=(me,), assigned_to_me=True, authored=True,
+        )  # fmt: skip
+        await self._store.apply_sync(upserts=[pr])
+        self._opened[ref] = time.monotonic()
+        self.request_poll()
 
     async def _commented(self, action: PendingAction, posted: list[DraftComment]) -> None:
         """A close whose comment went up (with your comments, ``posted``), but not the close:

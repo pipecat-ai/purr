@@ -50,6 +50,7 @@ _VERDICT = {
     "comment": "Comment",
     "push": "Push",
     "close": "Close the PR",
+    "new_pr": "Open a PR",
 }
 
 

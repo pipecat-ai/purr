@@ -3257,6 +3257,41 @@ async def test_a_shows_the_push_under_way_at_once(tmp_path):
         assert repos.dropped == [(ref, "abc")]
 
 
+async def test_a_opens_the_new_pr_the_agent_proposes(tmp_path):
+    """Then it writes to the agent for you: the PR it came from may not be needed now."""
+    from purr.review.agent import opened_request
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(7, title="Fix the bus", head_sha="abc")]
+    ref = PRRef("pipecat-ai/pipecat", 7)
+    writer, agent = app.purr._writer, app.purr._agent
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: pr_ids(app) == [str(ref)])
+        await pilot.press("r")
+        await until(pilot, lambda: "[a] request changes" in decision(app))
+        store = app.purr.store
+        [proposed] = await store.pending_actions(ref)
+        await app.bus.request(DismissAction(action_id=proposed.id))
+        payload = {"commit": "f00", "branch": "fix/bus", "base": "main", "title": "Fix the bus",
+                   "body": "", "commits": [{"sha": "f00", "subject": "Fix the bus"}]}  # fmt: skip
+        await store.add_pending_action(
+            ref, kind=ActionKind.NEW_PR, description="Open a PR from fix/bus", payload=payload
+        )
+        await app.main.repo.session.refresh_status()
+        await until(pilot, lambda: "[a] open PR" in decision(app))
+
+        await pilot.press("a")
+        await until(pilot, lambda: any("Opened" in n.message for n in app._notifications))
+        assert [new["head"] for new in writer.opened] == ["fix/bus"]
+        # To #7's agent; #7000, assigned to you, gets a review of its own.
+        asked = opened_request(7000)
+        on_7 = lambda: [r["prompt"] for r in agent.runs if r["pr"].number == 7]  # noqa: E731
+        await until(pilot, lambda: any(prompt.endswith(asked) for prompt in on_7()))
+
+
 async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
