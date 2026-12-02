@@ -3,9 +3,10 @@ about and comment on, next to the PR's conversation. ``z`` makes it full screen;
 ``esc`` or ``d`` closes it.
 
 Files start as a line each (all of them opened if the diff is short; those with
-comments on them, if not): ``tab`` opens or closes the one the cursor's in, ``e``
-all of them, ``n``/``p`` go to the next or previous change (a file, or an opened
-file's hunk). ``shift+↑``/``shift+↓`` (or ``ctrl+space`` and moving) select lines;
+comments on them, if not): ``tab`` opens or closes the one the cursor's in. ``e`` opens
+all of them; again, shows them whole (the lines around the changes too); again, closes
+them. ``n``/``p`` go to the next or previous change (a file, or an opened file's hunk).
+``shift+↑``/``shift+↓`` (or ``ctrl+space`` and moving) select lines;
 ``enter`` asks the agent about them (or the line under the cursor), in the PR's
 conversation. ``c`` writes a comment on them, or rewrites yours under the cursor,
 and ``x`` removes it.
@@ -27,6 +28,7 @@ file as it is in the PR, and hides them again. They can be asked about, not comm
 on: GitHub takes comments only on the diff's lines.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
@@ -46,7 +48,7 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widgets import Label
 
-from purr.diff import File, Gap, Line, mover, parse
+from purr.diff import File, Gap, Line, gaps, mover, parse
 from purr.jobs import PurrError, Request
 from purr.messages import (
     DeleteGitHubComment,
@@ -65,6 +67,7 @@ from purr.messages import (
 )
 from purr.models import PR, DraftComment, PRRef, Quote
 from purr.tui.boxes import BOX_WIDTH
+from purr.tui.code import colored_source
 from purr.tui.dialogs import ConfirmScreen
 from purr.tui.diffrows import CONVERSATION, INDENT, Row, Said, first_opened, moved, rows, said
 from purr.tui.keyhelp import KEYS
@@ -113,13 +116,14 @@ class DiffView(ScrollView, can_focus=True):
 
     _on_comment = False  # the cursor's on a comment (the footer says what r does there)
 
-    class NeedsFile(Message):
-        """A gap's lines are wanted, and they come from the file as it is in the PR: read
-        it (into ``sources``), then :meth:`reveal` them."""
+    class NeedsFiles(Message):
+        """Gaps' lines are wanted, and they come from the files as they are in the PR: read
+        them (into ``sources``), then :meth:`reveal` the one gap ``at`` (the first file's),
+        or, with none, :meth:`reveal_all`."""
 
-        def __init__(self, file: int, at: int):
+        def __init__(self, files: Sequence[int], at: int | None = None):
             super().__init__()
-            self.file, self.at = file, at
+            self.files, self.at = files, at
 
     COMPONENT_CLASSES = {"diff-view--cursor", "diff-view--selected"}
     TAKES_OVER = {"next_alert", "command_palette"}  # the app's ctrl+n/p: they move here
@@ -184,6 +188,7 @@ class DiffView(ScrollView, can_focus=True):
         self.virtual_size = Size(width, len(self._rows))
         self.anchor, self.marking = None, False
         self._place(self._find(here))  # where you're looking stays: no jump to the cursor
+        self.refresh_bindings()  # what e does next
 
     def _box_width(self) -> int:
         """Comments' boxes: the same width, all of them, as wide as the view leaves for one
@@ -234,8 +239,9 @@ class DiffView(ScrollView, can_focus=True):
         """Show a gap's lines, or hide them; the file's read first, the first time."""
         if self.files[file].path in self.sources:
             self.reveal(file, gap.at)
-        else:
-            self.post_message(self.NeedsFile(file, gap.at))
+        else:  # to show once read (e, whole, counts it shown: its file couldn't be read)
+            self.revealed.discard((file, gap.at))
+            self.post_message(self.NeedsFiles([file], gap.at))
 
     def reveal(self, file: int, at: int) -> None:
         """Show the gap's lines, or hide them, its row staying where it is on the screen:
@@ -263,8 +269,34 @@ class DiffView(ScrollView, can_focus=True):
         self._move_to(next(i for i, r in enumerate(self._rows) if r.said == said))
 
     def toggle_all(self) -> None:
+        """Open every file; with all of them open, show them whole (every gap's lines, the
+        files read first); whole, close them all, and hide the gaps' lines again."""
         everything = set(range(len(self.files)))
-        self.show(self.comments, set() if self.opened == everything else everything)
+        if self.opened != everything:
+            self.show(self.comments, everything)
+        elif hidden := self._gaps() - self.revealed:
+            if unread := sorted({f for f, _ in hidden if self.files[f].path not in self.sources}):
+                self.post_message(self.NeedsFiles(unread))
+            else:
+                self.reveal_all()
+        else:
+            self.revealed = set()
+            self.show(self.comments, set())
+
+    def e_does(self) -> str:
+        """What e does next, for the key bar."""
+        if self.opened != set(range(len(self.files))):
+            return "Open all"
+        return "Whole files" if self._gaps() - self.revealed else "Close all"
+
+    def reveal_all(self) -> None:
+        """Every gap's lines: the files whole."""
+        self.revealed = self._gaps()
+        self.show(self.comments)
+
+    def _gaps(self) -> set[tuple[int, int]]:
+        """Every gap in the diff, as (file, where it is)."""
+        return {(i, gap.at) for i, file in enumerate(self.files) for gap in gaps(file)}
 
     # -- Moving and selecting ------------------------------------------------------
 
@@ -683,25 +715,39 @@ class DiffPane(Vertical):
         view.show(comments, {i for i, f in enumerate(files) if f.path in opened or f.unpushed})
         view.to_file(path)
 
-    @on(DiffView.NeedsFile)
-    def _needs_file(self, event: DiffView.NeedsFile) -> None:
-        self.run_worker(self._read_file(event.file, event.at), group="file", exclusive=True)
+    @on(DiffView.NeedsFiles)
+    def _needs_files(self, event: DiffView.NeedsFiles) -> None:
+        self.run_worker(self._read_files(event.files, event.at), group="file", exclusive=True)
 
-    async def _read_file(self, file: int, at: int) -> None:
-        """The file as it is in the PR (from Purr's clone: a moment), then the gap's lines."""
+    async def _read_files(self, wanted: Sequence[int], at: int | None) -> None:
+        """The files as they are in the PR (from Purr's clone: a moment), all at once, then
+        the gap's lines (``at``, in the first), or every gap's. One that can't be read stays
+        as it is."""
         pr, files = self.pr, self.view.files
         if pr is None:
             return
-        path = files[file].path
+        paths = [files[file].path for file in wanted]
+        read = await asyncio.gather(*(self._file_text(pr, path) for path in paths))
+        texts = {path: text for path, text in zip(paths, read, strict=True) if text is not None}
+        # Colored off the event loop, so laying them out takes a moment, not seconds.
+        style = palette().code
+        await asyncio.to_thread(lambda: [colored_source(*item, style) for item in texts.items()])
+        if self.pr is not pr or self.view.files is not files:
+            return  # another diff now: these aren't its files
+        self.view.sources |= texts
+        if at is None:
+            self.view.reveal_all()
+        elif paths[0] in self.view.sources:
+            self.view.reveal(wanted[0], at)
+
+    async def _file_text(self, pr: PR, path: str) -> str | None:
+        """A file as it is in the PR; None (and a warning) if it can't be read."""
         try:
             request = GetFile(pr=pr.ref, path=path, commit=self._diff.unpushed)
-            text = (await self.purr_app.bus.request(request)).text
+            return (await self.purr_app.bus.request(request)).text
         except PurrError as e:
             self.notify(str(e), severity="warning")
-            return
-        if self.pr is pr and self.view.files is files:  # still the diff it was asked for
-            self.view.sources[path] = text
-            self.view.reveal(file, at)
+            return None
 
     async def reload(self) -> None:
         """What's been said changed (yours, the agent's proposal)."""
