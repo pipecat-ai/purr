@@ -149,10 +149,11 @@ async def test_the_list_shows_before_the_replies_are_read(setup):
     """Reading replies takes a request per 20 PRs: the list doesn't wait for them."""
     store, github, worker, client = setup
     await client.next_event(Synced)
-    github.assigned = [remote(5)]
-    read = asyncio.Event()
+    github.involved = [remote(5)]  # you commented on it: its replies are read
+    read, asked = asyncio.Event(), []
 
     async def standing(refs):
+        asked.append(list(refs))
         await read.wait()
         return {}
 
@@ -162,6 +163,7 @@ async def test_the_list_shows_before_the_replies_are_read(setup):
     assert not polling.done()
     read.set()
     await polling
+    assert asked == [[PRRef("pipecat-ai/pipecat", 5)]]
 
 
 async def test_a_push_the_searches_havent_seen_is_no_news(setup):
