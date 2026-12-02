@@ -394,6 +394,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE pending_actions_new RENAME TO pending_actions;
     CREATE INDEX pending_actions_pr ON pending_actions (pr_id);
     """,
+    # Which version of Purr's tools each review's agent knows: Claude Code keeps showing a
+    # session the definitions it began with, so one from before is told what changed.
+    """
+    ALTER TABLE reviews ADD COLUMN tools TEXT;
+    """,
 ]
 
 # "Needs you" first, then in-flight reviews, then the pool, then done.
@@ -543,6 +548,7 @@ def _review(row: aiosqlite.Row) -> Review:
         head_sha=row["head_sha"],
         skill=row["skill"],
         plan=ReviewPlan.from_dict(json.loads(row["plan"])) if row["plan"] else None,
+        tools=row["tools"],
     )
 
 
@@ -1216,6 +1222,11 @@ class Store:
         await self._db.execute(
             "UPDATE reviews SET session_id = ? WHERE id = ?", (session_id, review_id)
         )
+        await self._db.commit()
+
+    async def set_review_tools(self, review_id: int, version: str) -> None:
+        """The version of Purr's tools the review's agent knows now."""
+        await self._db.execute("UPDATE reviews SET tools = ? WHERE id = ?", (version, review_id))
         await self._db.commit()
 
     async def set_review_plan(self, review_id: int, plan: ReviewPlan) -> None:

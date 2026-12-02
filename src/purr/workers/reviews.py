@@ -84,8 +84,10 @@ from purr.review.agent import (
     review_prompt,
     set_aside_note,
     thought_headline,
+    tools_note,
 )
 from purr.review.skills import repo_skills, review_skills
+from purr.review.tools import TOOLS_VERSION
 from purr.store import Store
 from purr.workers.slots import Slots
 
@@ -712,6 +714,7 @@ class ReviewWorker(BaseWorker):
             run.prompt = review_prompt(run.pr, run.skill)
         if run.kind in _COMPARED:
             run.prompt = await self._compared(run) + run.prompt
+        run.prompt = await self._tools_known(run) + run.prompt
         await self._progress(ref, "Reviewing" if not run.followup else "Thinking")
         author = "you" if run.kind == "message" else "purr"
         await self._store.add_message(
@@ -731,6 +734,17 @@ class ReviewWorker(BaseWorker):
             model=await self._model(ref, run.plan, run.kind),
             inbox=run.inbox,
         )
+
+    async def _tools_known(self, run: _Run) -> str:
+        """The agent knows Purr's tools as they are now, from here on. A new session gets
+        them as they are; one that began with an older version, a note with them now (see
+        tools_note), since Claude Code keeps showing it the old ones."""
+        review = run.review
+        if review.tools == TOOLS_VERSION:
+            return ""
+        await self._store.set_review_tools(review.id, TOOLS_VERSION)
+        review.tools = TOOLS_VERSION
+        return tools_note() if run.resume else ""
 
     async def _compared(self, run: _Run) -> str:
         """The note on the PR against its base as it is now, fetched first (see
