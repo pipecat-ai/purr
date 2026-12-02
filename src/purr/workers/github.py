@@ -583,7 +583,16 @@ class GitHubWorker(BaseWorker):
         )  # fmt: skip
         await self._store.apply_sync(upserts=[pr])
         self._opened[ref] = time.monotonic()
+        await self._pr_at(ref, new["commit"])
         self.request_poll()
+
+    async def _pr_at(self, ref: PRRef, commit: str) -> None:
+        """The PR's head in the clone, which has it, so its diff needn't wait for GitHub."""
+        try:
+            if self._repos:
+                await self._repos.pr_at(ref, commit)
+        except GitError as e:  # the next sync brings it all the same
+            logger.warning(f"Couldn't point {ref} at {commit[:7]} in the clone: {e}")
 
     async def _commented(self, action: PendingAction, posted: list[DraftComment]) -> None:
         """A close whose comment went up (with your comments, ``posted``), but not the close:

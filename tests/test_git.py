@@ -576,6 +576,9 @@ async def test_pushing_the_commits_made_in_a_worktree(tmp_path, upstream):
     git(upstream, "update-ref", "refs/heads/feature", head)
     await repos.push(ref, fix, repo="a/b", branch="feature", onto=head)
     assert git(upstream, "rev-parse", "feature") == fix
+    # The clone has the PR at what was pushed, so its diff can come from there at once:
+    # GitHub takes a moment to show the new head.
+    assert git(repos.clone_path("a/b"), "rev-parse", "refs/purr/pull/7") == fix
 
 
 async def test_a_new_branch_for_a_new_pr(tmp_path, upstream):
@@ -603,6 +606,9 @@ async def test_a_new_branch_for_a_new_pr(tmp_path, upstream):
 
     await repos.push_branch("a/b", fix, "fix/b")
     assert git(upstream, "rev-parse", "refs/heads/fix/b") == fix
+    # Opened as #8, its diff comes from the clone at once.
+    await repos.pr_at(PRRef("a/b", 8), fix)
+    assert "+new" in await repos.diff(PR("a/b", 8, "t", "x", "u", fix, "t", base="main"))
     await repos.push_branch("a/b", fix, "fix/b")  # an earlier try got that far
     with pytest.raises(GitError):  # someone else's, by that name: never replaced
         await repos.push_branch("a/b", main, "fix/b")
