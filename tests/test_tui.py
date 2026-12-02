@@ -1,6 +1,7 @@
 """Drive the TUI with Textual's pilot, on top of a real Purr process and a fake GitHub."""
 
 import asyncio
+import contextlib
 import io
 import subprocess
 from collections.abc import Callable
@@ -1080,7 +1081,7 @@ async def test_a_shell_in_the_worktree_and_claude_code(tmp_path, monkeypatch):
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
     ran: list[tuple] = []
 
-    async def run_outside(command, cwd, env=None, *, banner=""):
+    async def run_outside(command, cwd=None, env=None, *, banner=""):
         ran.append((command, cwd, env or {}, banner))
         return 0
 
@@ -1101,12 +1102,19 @@ async def test_a_shell_in_the_worktree_and_claude_code(tmp_path, monkeypatch):
         assert cwd == worktree and env["PURR_PR"] == "pipecat-ai/pipecat#1"
         assert "Exit the shell to go back to Purr." in banner
 
+        # D: the whole diff in your pager, from gh.
+        await pilot.press("D")
+        await until(pilot, lambda: len(ran) == 2)
+        command, cwd, env, banner = ran[-1]
+        assert command == ["gh", "pr", "diff", "1", "--repo", "pipecat-ai/pipecat"]
+        assert "LESS" in env  # not gh's FRX, which hands a short diff straight back
+
         # After a review, the header says where its worktree is; c opens its session there.
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
         await until(pilot, lambda: header(app).endswith(f"\nWorktree {worktree}"))  # no key hints
         await pilot.press("c")
-        await until(pilot, lambda: len(ran) == 2)
+        await until(pilot, lambda: len(ran) == 3)
         command, cwd, env, banner = ran[-1]
         assert command[:2] == ["claude", "--resume"] and cwd == worktree
         assert "/exit goes back to Purr." in banner
@@ -1128,6 +1136,31 @@ async def test_a_shell_in_the_worktree_and_claude_code(tmp_path, monkeypatch):
         await until(pilot, lambda: isinstance(app.screen, NoticeScreen))
 
 
+async def test_purr_doesnt_paint_while_another_program_has_the_terminal(tmp_path, monkeypatch):
+    """Suspended, Textual queues what it would write to the terminal without writing it,
+    and a full queue blocked Purr for good: quitting the pager never brought it back."""
+    app, _ = make_app(tmp_path)
+    started = asyncio.create_subprocess_exec
+    painting: list[bool] = []
+
+    class Program:
+        async def wait(self) -> int:
+            painting.append(not app._batch_count)
+            return 0
+
+    async def start(*command, **kwargs):
+        if command[0] != "the-pager":
+            return await started(*command, **kwargs)
+        return Program()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    async with app.run_test():
+        app.suspend = contextlib.nullcontext  # type: ignore[method-assign]  # headless can't
+        assert await app.run_outside(["the-pager"]) == 0
+        assert painting == [False]
+        assert not app._batch_count  # painting again
+
+
 async def test_slash_commands(tmp_path):
     from purr.models import PRRef
     from purr.tui.prompt import PromptArea
@@ -1137,7 +1170,7 @@ async def test_slash_commands(tmp_path):
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
     ran: list[tuple] = []
 
-    async def run_outside(command, cwd, env=None, *, banner=""):
+    async def run_outside(command, cwd=None, env=None, *, banner=""):
         ran.append((command, cwd))
         return 0
 

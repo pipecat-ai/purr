@@ -348,15 +348,23 @@ class PurrApp(App):
         self.notify(f"Opening {what} on GitHub")
 
     async def run_outside(
-        self, command: list[str], cwd: str, env: dict[str, str] | None = None, *, banner: str = ""
+        self,
+        command: list[str],
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        banner: str = "",
     ) -> int | None:
-        """Hand the terminal to another program (Claude Code, a shell) until it exits, after a
-        line saying where you are and how to come back (``banner``). Its exit status; None if
-        it couldn't be started (not there).
+        """Hand the terminal to another program (Claude Code, a shell, your pager) until it
+        exits, after a line saying where you are and how to come back (``banner``). Its exit
+        status; None if it couldn't be started (not there).
 
-        Purr keeps running underneath: polls, reviews.
+        Purr keeps running underneath: polls, reviews. It doesn't paint meanwhile: suspended,
+        Textual stops writing to the terminal but not queueing what it would write, and
+        once its queue's full (a spinning mark fills it in seconds) the next paint blocks
+        Purr for good, so the program's exit never brings it back.
         """
-        with self.suspend():
+        with self.suspend(), self.batch_update():
             if banner:
                 print(banner, flush=True)
             try:
