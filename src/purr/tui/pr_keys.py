@@ -496,13 +496,11 @@ class PRKeys(PurrView):
         pr = self.selected_pr()
         if not pr:
             return
-        env = dict(os.environ)
-        if shutil.which("less"):  # gh's own choice otherwise (Windows has none)
-            env.setdefault("PAGER", "less")
         # gh's default LESS=FRX quits at once on a diff that fits the screen,
         # which would hand the terminal straight back to Purr.
-        env.setdefault("LESS", "R")
+        env = {"LESS": os.environ.get("LESS", "R")}
+        if shutil.which("less"):  # gh's own choice otherwise (Windows has none)
+            env["PAGER"] = os.environ.get("PAGER", "less")
         command = ["gh", "pr", "diff", str(pr.number), "--repo", pr.repo]
-        with self.app.suspend():
-            process = await asyncio.create_subprocess_exec(*command, env=env)
-            await process.wait()
+        if await self.purr_app.run_outside(command, env=env) is None:
+            self.notify("Couldn't run gh, to get the diff", severity="warning")
