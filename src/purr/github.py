@@ -125,6 +125,9 @@ _HISTORY = {
 _HISTORY_FIELDS = "author { login } files(first: 50) { nodes { path } }"
 _HISTORY_SIZE = 50
 _PAGE_SIZE = 100
+# Searches run at once, each its own request: batched into one, a request takes as long as
+# all its searches together (2-4 s each), and past 10 s GitHub gives up on it (a 502).
+_SEARCHES_AT_ONCE = 8
 _STATUS_BATCH = 50
 _DETAILS_BATCH = 20
 
@@ -273,12 +276,13 @@ class _Search:
     total: int | None = None  # how many results GitHub says there are
     cursor: str | None = None  # where the next page starts
     more: bool = True  # whether there are pages left to fetch
-    failed: bool = False
+    error: str = ""  # why it failed
 
-    def add_page(self, result: dict | None) -> list[RemotePR]:
-        """Take in a page of results (None: the search failed); returns its PRs."""
+    def add_page(self, result: dict | None, error: str = "") -> list[RemotePR]:
+        """Take in a page of results (None: the search failed, ``error`` says why); returns
+        its PRs."""
         if result is None:
-            self.failed, self.more = True, False
+            self.error, self.more = error or "no results", False
             return []
         self.total = result["issueCount"]
         # Non-PR results come back as empty objects.
@@ -290,8 +294,10 @@ class _Search:
 
     def results(self) -> list[RemotePR] | None:
         """Every PR found; None (and a warning) if the search failed or came back partial."""
-        if self.failed:
-            logger.warning(f"GitHub search {self.query!r} failed; skipping it this time")
+        if self.error:
+            logger.warning(
+                f"GitHub search {self.query!r} failed ({self.error}); skipping it this time"
+            )
             return None
         if len(self.found) != self.total:
             # Search caps at 1000 results, and PRs can shift between pages.
@@ -430,8 +436,7 @@ class GitHub:
         on_page: OnPage | None = None,
     ) -> Snapshot:
         """Fetch watched repos, and the PRs assigned to you, asking for your review or that
-        you've taken part in, in as few requests as possible (one per page of results, all
-        searches batched together).
+        you've taken part in: the searches at once, a request per page of each.
 
         Args:
             full: Repos to fetch every listed PR of.
@@ -468,21 +473,35 @@ class GitHub:
     async def _search_all(
         self, searches: dict[str, str], *, on_page: OnPage | None = None
     ) -> dict[str, list[RemotePR]]:
-        """Run several searches, following pages. Returns only searches that completed."""
+        """Run several searches at once, following pages. Returns only searches that
+        completed; one failing (a 502, say) leaves the others be. Raises GitHubError if
+        every one failed (GitHub's down, say)."""
         progress = {alias: _Search(query) for alias, query in searches.items()}
-        while pending := {alias: search for alias, search in progress.items() if search.more}:
-            await self._next_page(pending, on_page)
-        results = {alias: search.results() for alias, search in progress.items()}
+        at_once = asyncio.Semaphore(_SEARCHES_AT_ONCE)
+
+        async def search(alias: str, found: _Search) -> None:
+            while found.more:
+                async with at_once:
+                    prs = await self._next_page(alias, found)
+                if on_page and prs:
+                    await on_page(alias, prs)
+
+        await asyncio.gather(*(search(alias, found) for alias, found in progress.items()))
+        if progress and all(found.error for found in progress.values()):
+            raise GitHubError(next(iter(progress.values())).error)
+        results = {alias: found.results() for alias, found in progress.items()}
         return {alias: prs for alias, prs in results.items() if prs is not None}
 
-    async def _next_page(self, searches: dict[str, _Search], on_page: OnPage | None) -> None:
-        """Fetch the next page of each search, all in one request."""
-        body = await self.graphql(*_search_query(searches))
-        errored = _failed_aliases(body)
-        for alias, search in searches.items():
-            prs = search.add_page(None if alias in errored else body["data"].get(alias))
-            if on_page and prs:
-                await on_page(alias, prs)
+    async def _next_page(self, alias: str, search: _Search) -> list[RemotePR]:
+        """Fetch the next page of a search, in a request of its own; returns its PRs."""
+        try:
+            body = await self.graphql(*_search_query({alias: search}))
+        except GitHubError as e:
+            return search.add_page(None, str(e))
+        if alias in _failed_aliases(body):
+            why = "; ".join(error.get("message", "") for error in body["errors"])
+            return search.add_page(None, why)
+        return search.add_page(body["data"].get(alias))
 
     async def history(self, repo: str) -> list[PastPR]:
         """Your latest merged PRs in ``repo``, and those of others you reviewed (50 of each),

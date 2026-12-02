@@ -1,5 +1,7 @@
 """The GitHub client's paging and error handling, against canned GraphQL responses."""
 
+import asyncio
+
 import pytest
 
 from purr.github import (
@@ -56,9 +58,10 @@ def page(nodes: list[dict], total: int, cursor: str | None = None) -> dict:
 
 
 class FakeGitHub(GitHub):
-    """Answers searches from a table of {query: [pages]}; records the calls."""
+    """Answers searches from a table of {query: [pages]}, a message (the search errs) or
+    an error (the request fails); records the calls."""
 
-    def __init__(self, searches: dict[str, list[dict] | str]):
+    def __init__(self, searches: dict[str, list[dict] | str | GitHubError]):
         super().__init__(gh="gh-not-used")
         self.searches = searches
         self.calls: list[dict] = []
@@ -73,6 +76,8 @@ class FakeGitHub(GitHub):
                 continue
             alias = key[2:]
             pages = self.searches[value]
+            if isinstance(pages, GitHubError):
+                raise pages
             if isinstance(pages, str):  # an error message
                 data[alias] = None
                 errors.append({"path": [alias], "message": pages})
@@ -124,9 +129,67 @@ async def test_snapshot_follows_pages():
     assert not snapshot.assigned[0].to_pr("me").requested_from_me
     # Commented on or reviewed: once each.
     assert sorted(pr.number for pr in snapshot.involved) == [5, 6, 7]
-    # One request for the first pages, a second only for the repo with more.
-    assert len(github.calls) == 2
-    assert [k for k in github.calls[1] if k.startswith("q_")] == ["q_r0"]
+    # A request per page of each search: a second only for the repo with more.
+    searched = [key for call in github.calls for key in call if key.startswith("q_")]
+    assert len(searched) == len(github.calls)
+    assert sorted(searched) == sorted(
+        ["q_assigned", "q_requested", "q_commented", "q_reviewed", "q_r0", "q_r0", "q_r1"]
+    )
+
+
+async def test_searches_run_at_once():
+    """Each search is a request of its own, all of them in flight together: batched into
+    one request, they took as long as all of them, and past 10 s GitHub gave up (a 502)."""
+
+    class Counting(FakeGitHub):
+        in_flight = most = 0
+
+        async def graphql(self, query, variables):
+            self.in_flight += 1
+            self.most = max(self.most, self.in_flight)
+            await asyncio.sleep(0)
+            try:
+                return await super().graphql(query, variables)
+            finally:
+                self.in_flight -= 1
+
+    github = Counting(
+        {
+            ASSIGNED_QUERY: [page([], total=0)],
+            REQUESTED_QUERY: [page([], total=0)],
+            COMMENTED_QUERY: [page([], total=0)],
+            REVIEWED_QUERY: [page([], total=0)],
+            open_query("a/one"): [page([], total=0)],
+            open_query("a/two"): [page([], total=0)],
+        }
+    )
+    await github.viewer_login()
+    await github.snapshot(["a/one", "a/two"])
+    assert github.most == 6
+
+
+async def test_a_failed_request_drops_only_its_search():
+    github = FakeGitHub(
+        {
+            ASSIGNED_QUERY: [page([node(9, "other/repo")], total=1)],
+            REQUESTED_QUERY: [page([], total=0)],
+            COMMENTED_QUERY: [page([], total=0)],
+            REVIEWED_QUERY: [page([], total=0)],
+            open_query("a/big"): GitHubError("gh: HTTP 502"),
+            open_query("a/small"): [page([node(1, "a/small")], total=1)],
+        }
+    )
+    snapshot = await github.snapshot(["a/big", "a/small"])
+    assert list(snapshot.open) == ["a/small"]
+    assert [pr.number for pr in snapshot.assigned or []] == [9]
+
+
+async def test_every_search_failing_fails_the_snapshot():
+    down = GitHubError("gh: HTTP 502")
+    searches = (ASSIGNED_QUERY, REQUESTED_QUERY, COMMENTED_QUERY, REVIEWED_QUERY)
+    github = FakeGitHub(dict.fromkeys(searches, down))
+    with pytest.raises(GitHubError, match="502"):
+        await github.snapshot()
 
 
 async def test_snapshot_drops_failed_and_incomplete_searches():
