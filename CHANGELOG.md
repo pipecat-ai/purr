@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.8.1] - 2026-12-02
+
+### Fixed
+
+- After the agent rebased a PR that was far behind its base, `d` showed the
+  base's latest changes (hundreds of files) as the agent's, and Purr froze for
+  a while laying them out. Now only the PR's own files are compared.
+  (PR [#109](https://github.com/pipecat-ai/purr/pull/109))
+
+- `d` opens the diff at once, with a moving line while it's on its way, instead
+  of leaving the list on the screen, looking frozen, until it's in.
+  (PR [#110](https://github.com/pipecat-ai/purr/pull/110))
+
+- After the agent rebased a PR, `d` marked the base's newer changes to the PR's
+  files as the agent's. Now the PR is replayed on the new base and only what
+  the agent changed there is marked; where the PR conflicts with the base, the
+  PR's lines count.
+  (PR [#111](https://github.com/pipecat-ai/purr/pull/111))
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
