@@ -118,6 +118,9 @@ def test_a_says_what_it_does():
     assert state.a_does() == ""  # nothing for it to do
     state.verdict_due = True  # nothing proposed: it waits for your verdict alone
     assert state.a_does() == "Approve PR"
+    state.issues = True  # but its review found issues: approving it goes against that
+    assert state.a_does() == "" and not state.approves
+    state.issues = False
     state.mine = [DraftComment(1, "bus.py", 3, "RIGHT", "Why?", "abc")]
     assert state.a_does() == "Post comments"
     said = {

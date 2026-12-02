@@ -252,8 +252,8 @@ class PRKeys(PurrView):
 
     async def _to_post(self, pr: PR, state: SessionState) -> "_Post | None":
         """What a does: the agent's proposal (a review, with your comments, a close or a
-        push), your comments on their own, or, waiting for your verdict alone, approving
-        the PR."""
+        push), your comments on their own, or, waiting for your verdict alone (and its
+        review found no issues), approving the PR."""
         store = self.purr_app.purr.store
         if actions := await store.pending_actions(pr.ref):
             kind = actions[0].kind
@@ -262,7 +262,7 @@ class PRKeys(PurrView):
             return _Post(job, doing, done, kind in _MOVES_ON)
         if await store.draft_comments(pr.ref):
             return _Post(PostComments(pr=pr.ref), "Posting", "Posted")
-        return _Post(ApprovePR(pr=pr.ref), "Approving", "Approved") if state.verdict_due else None
+        return _Post(ApprovePR(pr=pr.ref), "Approving", "Approved") if state.approves else None
 
     def _move_on(self, pr: PR, done: str) -> None:
         """You're done with ``pr`` for now (merged it, or requested changes): if you're still

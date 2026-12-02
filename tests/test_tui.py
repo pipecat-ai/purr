@@ -1852,7 +1852,7 @@ async def test_the_decision_box_shows_only_when_its_needed(tmp_path):
         await pilot.press("enter")
         assert decision(app) == ""
         await pilot.press("backspace", "escape", "x")  # dismissed: your verdict's next
-        await until(pilot, lambda: "No verdict yet." in decision(app))
+        await until(pilot, lambda: "No verdict yet" in decision(app))
 
         # While the agent works on what you wrote, it waits, and so does a: what the agent
         # says may change it. Once it's done, what waits on you is back. Where the PR
@@ -3344,6 +3344,7 @@ async def test_a_opens_the_new_pr_the_agent_proposes(tmp_path):
 async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    app.purr.agent.findings[PRRef("pipecat-ai/pipecat", 1)] = []  # it found nothing
     writer = app.purr._writer  # the FakeWriter make_app gave it
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
@@ -3367,6 +3368,30 @@ async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
         await until_async(lambda: _state_is(store, ref, PRState.DONE))
         await until(pilot, lambda: "You approved it." in decision(app))  # m merges it
         assert "Approve PR" not in key_help(app)
+
+
+async def test_a_doesnt_approve_a_pr_its_review_found_issues_in(tmp_path):
+    """The review found an issue (main has the fix already, say) and proposed a comment.
+    Posted, the PR still has no verdict, but approving it would go against what the agent
+    said: a doesn't, and the box says what to do instead."""
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    app.purr.agent.proposes = (ActionKind.COMMENT, "Say main has it", {"body": "Main has it."})
+    writer = app.purr._writer
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: len(pr_ids(app)) == 1)
+        await pilot.press("r")
+        await until(pilot, lambda: "[a] post comment" in decision(app))
+        await pilot.press("a")
+        await until(pilot, lambda: "No verdict yet, and the review found issues" in decision(app))
+        assert "[a]" not in decision(app) and "request changes, or to close it" in decision(app)
+        assert app.main.repo.a_does() == "" and "Approve PR" not in key_help(app)
+        await pilot.press("a")
+        await pilot.pause(0.2)
+        assert [review["event"] for review in writer.reviews] == ["COMMENT"]
 
 
 async def _state_is(store, ref, state) -> bool:
