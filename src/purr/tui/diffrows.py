@@ -248,11 +248,11 @@ def _gap_text(gap: Gap, header: Line | None, opened: bool, size: int | None) -> 
     text = Text(" " * len(INDENT))
     size = size or (gap.last - gap.first + 1 if gap.last else None)
     if not size:
-        text.append("⋯ the rest of the file (tab)", "dim")
+        text.append("⋯ the rest of the file").append(" (tab)", "dim")
     else:
         mark = ("▴" if header else "▾") if opened else "⋯"
         more = "" if header else "more "
-        text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''} (tab)", "dim")
+        text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''}").append(" (tab)", "dim")
     if header:
         text.append("  ").append(header.text.expandtabs(4), LINE_STYLES["@@"])
     return text

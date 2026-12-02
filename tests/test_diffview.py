@@ -193,6 +193,30 @@ def test_code_in_its_languages_colors_and_changed_lines_on_green_or_red():
     assert _changed(lines[" "]) == Style() == _changed(view[0])
 
 
+def test_a_band_where_a_hunk_starts_and_behind_the_lines_left_out():
+    """You see where each hunk starts, and what tab shows, without the cursor there."""
+    from rich.style import Style
+
+    from purr.tui.diffview import _changed
+    from purr.tui.theme import palette
+
+    [file] = parse(
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+        "@@ -1,2 +1,2 @@\n-a = 1\n+a = 2\n b = 2\n"  # at the top: no lines above it
+        "@@ -10,2 +10,2 @@ def f():\n-c = 1\n+c = 2\n d = 2\n"
+    )
+    view = rows([file], {0}, [])
+    band = Style(bgcolor=palette().band)
+    banded = [row.text.plain.strip() for row in view if _changed(row) == band]
+    assert banded == [
+        "@@ -1,2 +1,2 @@",
+        "⋯ 7 lines (tab)  @@ -10,2 +10,2 @@ def f():",
+        "⋯ the rest of the file (tab)",
+    ]
+    assert _changed(view[0]) == Style()  # the file's own line
+    assert palette().band not in {palette().added, palette().removed, palette().unpushed}
+
+
 def test_the_agents_lines_on_blue_with_a_bar_and_their_files_opened():
     """Not pushed yet: blue behind the lines the agent changed, a bar beside them, and how
     many on their file's line, opened at first."""
