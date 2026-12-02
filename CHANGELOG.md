@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- Your own PR, merged or closed on GitHub, could stay listed (in Waiting, say)
+  for up to 15 minutes. Now it moves on the next poll, within a minute.
+  (PR [#98](https://github.com/pipecat-ai/purr/pull/98))
+
 ## [0.7.0] - 2026-12-01
 
 ### Added
