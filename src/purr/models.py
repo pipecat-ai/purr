@@ -168,6 +168,9 @@ class PR:
     assigned_to_me: bool = False
     requested_from_me: bool = False  # your review is requested (by name, not as a team)
     involved: bool = False  # you've commented on it or reviewed it on GitHub
+    # You opened it. GitHub doesn't let you approve it or request changes, so its verdict
+    # is its reviewers'.
+    authored: bool = False
     state: PRState = PRState.NOT_REVIEWED
     gh_state: GHState = GHState.OPEN
     model: str | None = None  # you chose it for the PR's conversation (/model)
@@ -175,7 +178,9 @@ class PR:
     # it was merged or closed)
     # Replies to you you haven't answered (or said need no answer), oldest first.
     replies: tuple[Reply, ...] = ()
-    verdict: Verdict | None = None  # your latest on GitHub, as Purr last knew
+    # Your latest on GitHub, as Purr last knew; on your own PR, its reviewers' (see
+    # purr.github.verdict_of).
+    verdict: Verdict | None = None
     id: int | None = None
 
     @property
@@ -191,6 +196,13 @@ class PR:
     def others_on_it(self) -> bool:
         """Someone else is assigned and you aren't."""
         return bool(self.assignees) and not self.assigned_to_me
+
+
+def changes_requested(pr: PR) -> bool:
+    """Your own PR, and a reviewer requested changes on it as it is: your turn."""
+    verdict = pr.verdict
+    as_it_is = verdict is not None and verdict.head == pr.head_sha
+    return pr.authored and as_it_is and verdict.kind == ActionKind.REQUEST_CHANGES
 
 
 @dataclass(frozen=True)

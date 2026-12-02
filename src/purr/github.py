@@ -35,11 +35,12 @@ from purr.models import (
 )
 
 # Searches are sorted by creation so that pages stay stable while PRs get updated.
-# None lists your own PRs: you work on them elsewhere (in Claude Code, say).
+# Your own PRs are listed only when they're assigned to you (one Purr opened for you,
+# say): the rest you work on elsewhere (in Claude Code, say).
 # A repo's list is every open PR by other people, whoever is assigned: the
 # unassigned ones are the pool, the rest show who's on them.
 OPEN_QUERY = "is:pr is:open archived:false draft:false -author:@me sort:created-desc repo:{repo}"
-ASSIGNED_QUERY = "is:pr is:open archived:false -author:@me assignee:@me sort:created-desc"
+ASSIGNED_QUERY = "is:pr is:open archived:false assignee:@me sort:created-desc"
 # PRs asking for your review by name (not through a team), in any repo. Shown,
 # never reviewed on their own: only being assigned starts a review.
 REQUESTED_QUERY = (
@@ -90,8 +91,9 @@ _DETAILS_FIELDS = f"""
 """
 # Who said what on a PR, for replies to you (see replies_to).
 _CONVERSATION_FIELDS = """
+    author { login } createdAt
     comments(last: 50) { nodes { author { login __typename } createdAt body url } }
-    reviews(last: 50) { nodes { author { login } submittedAt state body } }
+    reviews(last: 50) { nodes { author { login __typename } submittedAt state body url } }
     reviewThreads(last: 50) { nodes { path line
         comments(last: 30) { nodes { author { login __typename } createdAt body url } } } }
 """
@@ -104,10 +106,13 @@ _THREAD_FIELDS = """
 
 def _verdict_fields(me: str) -> str:
     """Your latest verdict on a PR: the last review of yours that approved it, requested
-    changes or got dismissed, whatever you said after it."""
+    changes or got dismissed, whatever you said after it. And each reviewer's latest, for
+    your own PRs."""
     return (
         f" yourVerdict: reviews(last: 1, author: {json.dumps(me)},"
         " states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) { nodes { state commit { oid } } }"
+        " reviewersVerdicts: latestOpinionatedReviews(first: 20, writersOnly: true)"
+        " { nodes { state submittedAt commit { oid } } }"
     )
 
 
@@ -162,7 +167,8 @@ class RemotePR:
         return self.listed(me) and not self.assignees
 
     def to_pr(self, me: str) -> PR:
-        """As a stored PR; ``me`` is your login, to tell whether it's assigned to you."""
+        """As a stored PR; ``me`` is your login, to tell whether it's assigned to you, and
+        whether it's yours."""
         return PR(
             repo=self.repo,
             number=self.number,
@@ -177,6 +183,7 @@ class RemotePR:
             assignees=self.assignees,
             assigned_to_me=me.lower() in {a.lower() for a in self.assignees},
             requested_from_me=me.lower() in {r.lower() for r in self.requested},
+            authored=self.author.lower() == me.lower(),
         )
 
 
@@ -532,14 +539,14 @@ class GitHub:
 
     async def standing(self, refs: Iterable[PRRef]) -> dict[PRRef, Standing]:
         """What others said to you on these PRs since your last word (see :func:`replies_to`),
-        and your latest verdict on each (see :func:`verdict_of`).
+        and the verdict on each that counts (see :func:`verdict_of`).
 
         PRs that can't be read are left out.
         """
         me = await self.viewer_login()
         fields = _CONVERSATION_FIELDS + _verdict_fields(me)
         return {
-            ref: Standing(replies_to(me, pr), verdict_of(pr), said_on(me, pr))
+            ref: Standing(replies_to(me, pr), verdict_of(me, pr), said_on(me, pr))
             for ref, pr in (await self._pull_requests(refs, fields)).items()
         }
 
@@ -597,39 +604,65 @@ def replies_to(me: str, pr: dict) -> list[Reply]:
     - In a review thread you're in: anyone's comments after your last one in it, or
       your last word on the PR (a comment, or a review that says something: one
       that's only thread comments doesn't answer the other threads).
+    - On your own PR, opening it was your first word, and everything is said to you:
+      every review thread, and reviews that say something.
 
     Bots don't count, and nothing does until you've said something.
     """
     me = me.lower()
+    opened = _by(me, pr)
     comments = _nodes(pr.get("comments"))
     threads = [
         (thread, _nodes(thread.get("comments"))) for thread in _nodes(pr.get("reviewThreads"))
     ]
-    reviews = [r for r in _nodes(pr.get("reviews")) if r.get("submittedAt")]
+    reviews = [
+        {**r, "createdAt": r["submittedAt"]}
+        for r in _nodes(pr.get("reviews"))
+        if r.get("submittedAt")
+    ]
     yours = [r for r in reviews if _by(me, r)]
     on_pr = [c["createdAt"] for c in comments if _by(me, c)]
-    on_pr += [r["submittedAt"] for r in yours if _says_something(r)]
+    on_pr += [r["createdAt"] for r in yours if _says_something(r)]
+    on_pr += [pr["createdAt"]] if opened and pr.get("createdAt") else []
     in_threads = [c["createdAt"] for _, nodes in threads for c in nodes if _by(me, c)]
     if not on_pr and not in_threads and not yours:
         return []
-    last_word = max([*on_pr, *in_threads, *(r["submittedAt"] for r in yours)])
-    replies = [_reply(c) for c in comments if _replies_to_me(me, c, last_word)]
+    last_word = max([*on_pr, *in_threads, *(r["createdAt"] for r in yours)])
+    said = comments + ([r for r in reviews if r.get("body")] if opened else [])
+    replies = [_reply(c) for c in said if _replies_to_me(me, c, last_word)]
     for thread, nodes in threads:
-        replies += _thread_replies(me, thread, nodes, on_pr)
+        replies += _thread_replies(me, thread, nodes, on_pr, opened=opened)
     return sorted(replies, key=lambda r: r.at)
 
 
 _VERDICT_KINDS = {"APPROVED": ActionKind.APPROVE, "CHANGES_REQUESTED": ActionKind.REQUEST_CHANGES}
 
 
-def verdict_of(pr: dict) -> Verdict | None:
-    """Your latest verdict on a PR (its GraphQL node, with ``yourVerdict``), at the commit you
-    gave it: None if you've given none, or it was dismissed."""
+def verdict_of(me: str, pr: dict) -> Verdict | None:
+    """The verdict on a PR that counts (its GraphQL node, with ``yourVerdict`` and
+    ``reviewersVerdicts``), at the commit it was given: your latest, None if you've given
+    none or it was dismissed. On your own PR, which you can't give one, its reviewers': a
+    request for changes, which stands till its reviewer approves, else an approval; the
+    latest of either."""
+    if _by(me.lower(), pr):
+        return _reviewers_verdict(_nodes(pr.get("reviewersVerdicts")))
     latest = _nodes(pr.get("yourVerdict"))[-1:]
-    if not latest:
-        return None
-    kind = _VERDICT_KINDS.get(latest[0].get("state") or "")
-    head = (latest[0].get("commit") or {}).get("oid")
+    return _verdict(latest[0]) if latest else None
+
+
+def _reviewers_verdict(reviews: list[dict]) -> Verdict | None:
+    """The latest request for changes, else the latest approval, of each reviewer's latest."""
+    latest_first = sorted(reviews, key=lambda r: r.get("submittedAt") or "", reverse=True)
+    for state in ("CHANGES_REQUESTED", "APPROVED"):
+        if given := next((r for r in latest_first if r.get("state") == state), None):
+            return _verdict(given)
+    return None
+
+
+def _verdict(review: dict) -> Verdict | None:
+    """A review's verdict, at its commit: None if it isn't one (dismissed)."""
+    kind = _VERDICT_KINDS.get(review.get("state") or "")
+    head = (review.get("commit") or {}).get("oid")
     return Verdict(kind, head) if kind and head else None
 
 
@@ -638,14 +671,16 @@ def _says_something(review: dict) -> bool:
     return bool((review.get("body") or "").strip()) or review.get("state") != "COMMENTED"
 
 
-def _thread_replies(me: str, thread: dict, comments: list[dict], on_pr: list[str]) -> list[Reply]:
-    """Replies to ``me`` in a review thread they're in, after their last comment in it or
-    their last word on the PR (``on_pr``: when they said something there), whichever is
-    later."""
+def _thread_replies(
+    me: str, thread: dict, comments: list[dict], on_pr: list[str], *, opened: bool = False
+) -> list[Reply]:
+    """Replies to ``me`` in a review thread they're in (any, on a PR they ``opened``), after
+    their last comment in it or their last word on the PR (``on_pr``: when they said
+    something there), whichever is later."""
     mine = [c["createdAt"] for c in comments if _by(me, c)]
-    if not mine:
+    if not mine and not opened:
         return []
-    after = max([*mine, *on_pr])
+    after = max([*mine, *on_pr], default="")
     path, line = thread.get("path") or "", thread.get("line")
     where = f"{path}:{line}" if path and line else path
     return [_reply(c, where) for c in comments if _replies_to_me(me, c, after)]

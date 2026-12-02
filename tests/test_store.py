@@ -198,6 +198,30 @@ async def test_where_a_pr_rests(store):
     assert await store.resting_state(other.ref) == PRState.DONE
 
 
+async def test_where_your_own_pr_rests(store):
+    """You can't give it your verdict: reviewed, it waits for a review (done), unless a
+    reviewer requested changes on it as it is (your turn); approved, it's done too."""
+    ref = (await store.upsert_pr(make_pr(1, authored=True))).ref
+    assert (await store.get_pr(ref)).authored
+    assert await store.resting_state(ref) == PRState.NOT_REVIEWED
+    review = await store.start_review(ref)
+    await store.finish_review(review.id, summary="Fine", findings=[])
+    assert await store.resting_state(ref) == PRState.DONE  # waiting for a review
+
+    await store.set_verdict(ref, Verdict(ActionKind.REQUEST_CHANGES, "abc123"))
+    assert await store.resting_state(ref) == PRState.NEEDS_YOU  # your turn
+    await store.set_verdict(ref, Verdict(ActionKind.REQUEST_CHANGES, "older"))
+    assert await store.resting_state(ref) == PRState.DONE  # you pushed since: theirs
+    await store.set_verdict(ref, Verdict(ActionKind.APPROVE, "abc123"))
+    assert await store.decided(ref)
+    assert await store.resting_state(ref) == PRState.DONE  # to merge
+
+    # Waiting with no verdict isn't "done by the rule before": it stays.
+    await store.set_verdict(ref, None)
+    await store.set_pr_state(ref, PRState.DONE)
+    assert await store.done_without_verdict() == []
+
+
 async def test_your_latest_verdict(store):
     """Posted through Purr or read from GitHub, the latest one is yours: whether you approved
     the PR (m can merge it) and whether it's done as it is."""

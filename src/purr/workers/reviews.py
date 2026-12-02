@@ -764,7 +764,9 @@ class ReviewWorker(BaseWorker):
                     findings=[asdict(f) for f in findings],
                 )
             )
-        await self._settle(run.ref, None if run.followup else PRState.NEEDS_YOU)
+        # A first review needs you, to read it and give your verdict; on your own PR, which
+        # you can't give one, it needs you only if something waits on you.
+        await self._settle(run.ref, None if run.followup or run.pr.authored else PRState.NEEDS_YOU)
 
     async def _failed(self, run: _Run, error: Exception, result: AgentResult | None) -> None:
         """Record a run that failed. A follow-up's failure is said in the PR's session, and
@@ -923,6 +925,12 @@ class ReviewWorker(BaseWorker):
     ) -> str:
         """Keep what the agent proposes posting (or pushing), for you to approve; returns its
         action ID. Raises Refused if it can't be done."""
+        pr = await self._store.get_pr(ref)
+        if kind.verdict and pr and pr.authored:
+            raise Refused(
+                "It's the user's own PR: GitHub doesn't let them approve it or request "
+                "changes. Propose a comment instead."
+            )
         if kind == ActionKind.PUSH:
             description, payload = await self._push_proposal(ref)
         await self._dismiss_pending(ref)  # a new recommendation replaces the old one

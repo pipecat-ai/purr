@@ -17,11 +17,14 @@ reviewing it too, and you may want them to approve as well.
 from purr.models import CheckState, MergeCheck
 
 
-def blockers(check: MergeCheck, approved_head: str | None) -> list[str]:
-    """What stops the merge outright; there's no deciding past these."""
+def blockers(check: MergeCheck, approved_head: str | None, *, yours: bool = False) -> list[str]:
+    """What stops the merge outright; there's no deciding past these. ``approved_head``: the
+    commit you approved it at, or, on ``yours`` (your own PR), a reviewer did."""
     found = []
     if not approved_head:
-        found.append("You haven't approved it")
+        found.append("Nobody has approved it" if yours else "You haven't approved it")
+    elif check.head_sha != approved_head and yours:
+        found.append("It has new commits since it was approved")
     elif check.head_sha != approved_head:
         found.append("It has new commits since you approved it: approve again first")
     if conflicts(check):

@@ -300,6 +300,15 @@ RESUME_PROMPT = (
 )
 
 
+# For the user's own PR: what changes for the agent.
+YOURS_SECTION = (
+    "\n\n## It's the user's own PR\n\nThe user opened this PR. GitHub doesn't let them "
+    "approve it or request changes on it, so never propose `approve` or `request_changes`: "
+    "propose a `comment` with what's worth saying on it, or fix what you found when they ask "
+    "and propose the `push`."
+)
+
+
 def guidelines_section(repo: str, guidelines: str) -> str:
     """The repo's own guidelines (from its default branch) as a system prompt section."""
     if not guidelines:
@@ -1118,6 +1127,7 @@ class ClaudeReviewAgent:
             + guidelines_section(pr.repo, guidelines)
             + (skill_section(pr.repo, skill) if skill else "")
             + (plan_section(plan) if plan else "")
+            + (YOURS_SECTION if pr.authored else "")
             + (self._instructions.for_repo(pr.repo) if self._instructions else "")
         )
 

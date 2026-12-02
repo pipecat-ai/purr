@@ -33,17 +33,17 @@ WAITING = "waiting"
 # What's yours first: what needs you, what you approved and is still open (merging's
 # next, and in Done it'd be missed), what's under way, PRs asking for your review
 # (someone's waiting on you: a teammate, mostly, whose PRs come first), what's up next
-# (the pool's PRs worth looking at next, best first), what waits on its author (you
-# requested changes), and what you finished lately (the latest few; search finds the
-# rest). Then what others are reviewing, and last the pool of unreviewed PRs (hundreds,
-# in a big repo).
+# (the pool's PRs worth looking at next, best first), what waits on someone else (its
+# author: you requested changes; or, your own, its reviewers), and what you finished
+# lately (the latest few; search finds the rest). Then what others are reviewing, and
+# last the pool of unreviewed PRs (hundreds, in a big repo).
 GROUPS = [
     (PRState.NEEDS_YOU, "⚠", "NEEDS YOU", "bold yellow"),
     (TO_MERGE, "⇡", "TO MERGE", "bold green"),
     (PRState.REVIEWING, "●", "REVIEWING", "bold cyan"),
     (REQUESTED, "◇", "REVIEW REQUESTED", "bold magenta"),
     (UP_NEXT, "➜", "UP NEXT", "bold green"),
-    (WAITING, "↩", "WAITING ON AUTHOR", "bold blue"),
+    (WAITING, "↩", "WAITING", "bold blue"),
     (PRState.DONE, "✓", "DONE", "bold green"),
     (OTHERS, "◌", "OTHERS REVIEWING", "bold"),
     (PRState.NOT_REVIEWED, "○", "NOT REVIEWED", "bold"),
@@ -203,14 +203,15 @@ class PRList(GroupedList):
 
 def group(pr: PR) -> str:
     """Where a PR goes in the list: done, once merged or closed (whatever waited on you);
-    else its review state; or, done, "to merge" if you approved it as it is, "waiting" if
-    you requested changes on it as it is; or, not reviewed, "requested" if it asks for
-    your review, "others" if someone else took it."""
+    else its review state; or, done, "to merge" if you approved it as it is (a reviewer
+    did, if it's yours), "waiting" if you requested changes on it as it is (if it's yours,
+    till a reviewer approves it); or, not reviewed, "requested" if it asks for your
+    review, "others" if someone else took it."""
     if pr.gh_state != GHState.OPEN:
         return PRState.DONE
     if to_merge(pr):
         return TO_MERGE
-    if waiting_on_author(pr):
+    if waiting(pr):
         return WAITING
     if pr.state == PRState.NOT_REVIEWED and pr.requested_from_me and not pr.assigned_to_me:
         return REQUESTED
@@ -220,14 +221,24 @@ def group(pr: PR) -> str:
 
 
 def to_merge(pr: PR) -> bool:
-    """You approved it as it is, and it's open: merging's next (m), by you or not."""
+    """You approved it as it is (a reviewer did, if it's yours), and it's open: merging's
+    next (m), by you or not."""
     return _open_with_verdict(pr, ActionKind.APPROVE)
 
 
-def waiting_on_author(pr: PR) -> bool:
-    """You requested changes on it as it is, and it's open: it's the author's turn. New
-    commits or a reply bring it back to you."""
+def waiting(pr: PR) -> bool:
+    """It's someone else's turn. You requested changes on it as it is, and it's open: its
+    author's; new commits or a reply bring it back to you. Or it's yours, done, and not
+    approved as it is: its reviewers'."""
+    if pr.authored:
+        open_done = pr.state == PRState.DONE and pr.gh_state == GHState.OPEN
+        return open_done and not to_merge(pr)
     return _open_with_verdict(pr, ActionKind.REQUEST_CHANGES)
+
+
+def waiting_on(pr: PR) -> str:
+    """Whose turn it is, for a PR in Waiting."""
+    return "on review" if pr.authored else "on author"
 
 
 def _open_with_verdict(pr: PR, kind: ActionKind) -> bool:

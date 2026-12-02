@@ -9,7 +9,8 @@ Pure functions, so the rules are easy to test without GitHub or a database:
 - So are PRs by others you've commented on or reviewed on GitHub ("involved",
   which sticks), for replies to you; quietly: they're news only when someone
   replies (see the GitHub worker).
-- Never your own PRs: you work on them elsewhere (in Claude Code, say).
+- Your own PRs only when they're assigned to you (one Purr opened for you, say): the
+  rest you work on elsewhere (in Claude Code, say). They're never in a repo's pool.
 - The pool is a watched repo's: PRs from other repos never join or leave it.
 - A PR that drops out of every search is removed if Purr never reviewed it. If
   Purr did, it stays, and its GitHub state is looked up to tell closed/merged

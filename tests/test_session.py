@@ -295,6 +295,28 @@ def test_open_prs_you_gave_a_verdict_on_wait_to_merge_or_on_their_author():
     assert group(needs_you) == PRState.DONE
 
 
+def test_your_own_prs_wait_for_a_review_then_to_merge():
+    """No verdict of yours: done, it waits on its reviewers till one approves it as it is."""
+    from dataclasses import replace
+
+    from purr.models import PR, PRState, Verdict
+    from purr.tui.lists import TO_MERGE, WAITING, group, waiting_on
+    from purr.tui.session import _verdict_due
+
+    pr = PR("a/b", 1, "Fix", "me", "u", "abc", "t", state=PRState.DONE, authored=True)
+    assert group(pr) == WAITING and waiting_on(pr) == "on review"
+    assert group(replace(pr, verdict=Verdict(ActionKind.APPROVE, "abc"))) == TO_MERGE
+    assert group(replace(pr, verdict=Verdict(ActionKind.APPROVE, "old"))) == WAITING
+    changes = Verdict(ActionKind.REQUEST_CHANGES, "abc")
+    theirs = replace(pr, author="x", authored=False, verdict=changes)
+    assert group(theirs) == WAITING and waiting_on(theirs) == "on author"
+    # A reviewer requested changes: your turn. And never a verdict for a to give.
+    yours = replace(pr, state=PRState.NEEDS_YOU, verdict=changes)
+    assert needs_you_for(yours, None, None, drafted=False, failed=False) == "Changes requested"
+    assert not _verdict_due(yours, None, [])
+    assert not _verdict_due(replace(pr, state=PRState.NOT_REVIEWED), None, [])
+
+
 def test_review_requests_come_before_up_next():
     from purr.tui.lists import GROUPS, REQUESTED, UP_NEXT
 

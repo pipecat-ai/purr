@@ -314,12 +314,22 @@ class GitHubWorker(BaseWorker):
 
     async def _verdict_given(self, pr: PR) -> None:
         """You gave your verdict on the PR as it is, on GitHub: what the agent proposed to
-        approve it or request changes is moot (its other proposals still wait on you)."""
+        approve it or request changes is moot (its other proposals still wait on you). On
+        your own PR, a reviewer gave theirs: where it rests may change (changes requested:
+        your turn)."""
+        if pr.authored:
+            await self._rest_again(pr)
+            return
         if not pr.verdict or pr.verdict.head != pr.head_sha:
             return
         for action in await self._store.pending_actions(pr.ref):
             if action.kind.verdict:
                 await self._dismiss(action.id)
+
+    async def _rest_again(self, pr: PR) -> None:
+        """Your own PR, done (waiting for a review, or to merge): where it rests now."""
+        if pr.state == PRState.DONE and not await self._store.running(pr.ref):
+            await self._store.set_pr_state(pr.ref, await self._store.resting_state(pr.ref))
 
     async def _dismiss(self, action_id: str) -> None:
         """Dismiss a proposal, if it's still pending."""
@@ -336,12 +346,12 @@ class GitHubWorker(BaseWorker):
     async def _back_to_you(self, plan: SyncPlan) -> None:
         """New commits on a PR you'd finished (approved, or requested changes): your verdict
         was of what it was, so it needs you again. With auto-review, the lead re-reviews it
-        too."""
+        too. Not your own, which you gave no verdict: they rest where they did."""
         for change in plan.changes:
             if change.change != PRChange.NEW_COMMITS:
                 continue
             pr = await self._store.get_pr(change.pr)
-            if pr and pr.state == PRState.DONE:
+            if pr and pr.state == PRState.DONE and not pr.authored:
                 await self._store.set_pr_state(pr.ref, PRState.NEEDS_YOU)
 
     async def _needs_you_if_replied(self, pr: PR) -> None:
@@ -476,6 +486,8 @@ class GitHubWorker(BaseWorker):
         pr = await self._store.get_pr(request.pr)
         if pr is None:
             raise NotFound(f"Purr doesn't know {request.pr}")
+        if pr.authored:
+            raise Invalid("GitHub doesn't let you approve your own PR")
         if await self._store.pending_actions(pr.ref):
             raise Busy("Something's proposed on it: decide that first")
         action = await self._store.add_pending_action(
@@ -778,17 +790,19 @@ class GitHubWorker(BaseWorker):
         me = await self._github.viewer_login()
         return MergeReadiness(
             check=check,
-            blockers=blockers(check, approved),
+            blockers=blockers(check, approved, yours=pr.authored),
             concerns=concerns(check, me),
             email=await self._repos.email(ref.repo) if self._repos else "",
             rebase=conflicts(check) and check.pushable and await self._talked(ref),
             approve=await self._approvable(pr, check, approved),
+            yours=pr.authored,
         )
 
     async def _approvable(self, pr: PR, check: MergeCheck, approved: str | None) -> bool:
-        """You can approve it as it is from the merge box: you haven't, Purr knows its head
-        (that's what an approval is of), and nothing's proposed on it to decide first."""
-        if approved == check.head_sha or check.head_sha != pr.head_sha:
+        """You can approve it as it is from the merge box: it isn't yours, you haven't, Purr
+        knows its head (that's what an approval is of), and nothing's proposed on it to
+        decide first."""
+        if pr.authored or approved == check.head_sha or check.head_sha != pr.head_sha:
             return False
         return not await self._store.pending_actions(pr.ref)
 

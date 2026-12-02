@@ -29,6 +29,10 @@ def test_what_stops_a_merge():
     ]
     conflicts = replace(READY, mergeable="CONFLICTING", merge_state="DIRTY")
     assert blockers(conflicts, "abc") == ["It has conflicts with main"]
+    # Your own PR: a reviewer's approval is what it merges on.
+    assert blockers(READY, None, yours=True) == ["Nobody has approved it"]
+    assert blockers(READY, "older", yours=True) == ["It has new commits since it was approved"]
+    assert blockers(READY, "abc", yours=True) == []
     assert blockers(replace(READY, merge_state="DRAFT"), "abc") == ["It's a draft"]
 
 
