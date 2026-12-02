@@ -879,23 +879,50 @@ class GitRepos:
         except GitError:
             return None
 
-    async def moved(self, pr: PR, local: Local) -> str:
-        """How the agent's commits changed the PR's files (a diff with no context): where
-        lines of the PR's head are now. Empty if git can't tell."""
+    async def pr_files(self, pr: PR, local: Local) -> list[str]:
+        """The files the PR changes, on GitHub and with what's ``local`` (see local_diff,
+        which fetches the base first if it needs to): all the agent's commits can be about.
+        After a rebase, its commits change hundreds of others too (the base's latest: 900
+        files, for a PR 1,700 commits behind), and :meth:`moved` and :meth:`pr_changes`
+        leave those out. Empty if git can't tell."""
+        clone, base = self.clone_path(pr.repo), _base_ref(pr.base)
         try:
-            return await self._git(self.clone_path(pr.repo), *_CHANGES, pr.head_sha, local.head)
+            names = await asyncio.gather(
+                *(
+                    self._git(clone, "diff", "--name-only", "--no-renames", "-z", f"{base}...{at}")
+                    for at in (pr.head_sha, local.head)
+                )
+            )
+        except GitError:
+            return []
+        return sorted({path for found in names for path in found.split("\0") if path})
+
+    async def moved(self, pr: PR, local: Local, files: Sequence[str]) -> str:
+        """How the agent's commits changed the PR's ``files`` (see pr_files; a diff with no
+        context): where lines of the PR's head are now. Empty if git can't tell."""
+        if not files:
+            return ""
+        clone = self.clone_path(pr.repo)
+        try:
+            return await self._git(
+                clone, *_CHANGES, pr.head_sha, local.head, "--", *files, env=_LITERAL
+            )
         except GitError:
             return ""
 
-    async def pr_changes(self, pr: PR, local: Local) -> str:
-        """How the PR on GitHub changes its base (a diff with no context), from where its
-        diff with what's ``local`` starts (see local_diff, which fetches the base first if
-        it needs to): which of the base's lines the PR keeps, so those the agent removed
-        are told from those the PR did. Empty if git can't tell."""
+    async def pr_changes(self, pr: PR, local: Local, files: Sequence[str]) -> str:
+        """How the PR on GitHub changes its base in its ``files`` (see pr_files; a diff with
+        no context), from where its diff with what's ``local`` starts (see local_diff):
+        which of the base's lines the PR keeps, so those the agent removed are told from
+        those the PR did. Empty if git can't tell."""
+        if not files:
+            return ""
         clone = self.clone_path(pr.repo)
         try:
             start = await self._git(clone, "merge-base", _base_ref(pr.base), local.head)
-            return await self._git(clone, *_CHANGES, start.strip(), pr.head_sha)
+            return await self._git(
+                clone, *_CHANGES, start.strip(), pr.head_sha, "--", *files, env=_LITERAL
+            )
         except GitError:
             return ""
 
