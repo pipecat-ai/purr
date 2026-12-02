@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.7.3] - 2026-12-02
+
+### Fixed
+
+- Watched repos could stay empty, and the list stop updating, when GitHub was
+  slow: Purr sent all its searches in one request, and past 10 seconds GitHub
+  gave up on it (a 502), every poll. Now each search is a request of its own,
+  run at the same time, and one failing doesn't stop the others.
+  (PR [#103](https://github.com/pipecat-ai/purr/pull/103))
+
 ## [0.7.2] - 2026-12-02
 
 ### Fixed
