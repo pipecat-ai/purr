@@ -52,8 +52,8 @@ from tests.fakes import (  # noqa: E402
     remote,
 )
 
-SIZE = (160, 45)  # the terminal: columns, rows
-WIDTH = 1600  # the GIF's, in pixels, at most
+SIZE = (200, 56)  # the terminal: columns (the widest footer's on one line), rows (16:9)
+WIDTH = 2000  # the GIF's, in pixels, at most
 REPO = "pipecat-ai/pipecat"
 NOW = datetime.now(UTC)
 
