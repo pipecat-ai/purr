@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.7.2] - 2026-12-02
+
+### Fixed
+
+- After you posted a comment the agent proposed (that main already has the fix,
+  say), `a` offered to approve the PR, against what its review found. Now, when
+  the review found issues, `a` doesn't approve; the box says to ask the agent
+  to request changes or close it.
+  (PR [#101](https://github.com/pipecat-ai/purr/pull/101))
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
