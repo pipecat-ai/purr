@@ -45,7 +45,7 @@ def make_app(tmp_path, cwd=None, **settings) -> tuple[PurrApp, FakeGitHub]:
         picker=FakePicker(),
         handle_sigint=False,
     )
-    return PurrApp(purr, cwd=cwd), github
+    return PurrApp(purr, cwd=cwd, splash=0), github
 
 
 async def until(pilot, condition: Callable[[], bool], timeout: float = 5) -> None:
@@ -153,11 +153,39 @@ async def test_launching_in_a_checkout_offers_to_watch_it(tmp_path):
         assert in_repo(app, "pipecat-ai/pipecat")
         await until(pilot, lambda: pr_ids(app) == ["pipecat-ai/pipecat#1"])
 
-    # Next time, it opens straight away.
+    # Next time, it opens straight away: behind the splash, so the repo list never shows
+    # first.
+    from purr.tui.splash import SplashScreen
+
     app, github = make_app(tmp_path, cwd=checkout)
+    app._splash = 0.3
+    seen = []
     async with app.run_test(size=(120, 40)) as pilot:
-        await until(pilot, lambda: in_repo(app))
+        assert isinstance(app.screen, SplashScreen)
+        while not in_repo(app):
+            seen.append((type(app.screen).__name__, app.location))
+            await pilot.pause(0.01)
         assert in_repo(app, "pipecat-ai/pipecat")
+        assert {screen for screen, _ in seen} == {"SplashScreen"}
+
+
+async def test_a_repo_with_no_prs_says_so(tmp_path):
+    """An empty list would look broken: it says why it's empty."""
+    app, github = make_app(tmp_path)
+    github.repos.add("pipecat-ai/tail")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await until(pilot, lambda: home(app))
+        await app.bus.request(WatchRepo(repo="pipecat-ai/tail"))
+        await until(pilot, lambda: "pipecat-ai/tail" in app.repo_names)
+        await pilot.press("1")
+        first = lambda: option_texts(app)[0].strip()  # noqa: E731
+        await until(pilot, lambda: first() == "No open PRs in pipecat-ai/tail.")
+
+        # Before its first sync, none found yet isn't none.
+        repo = app.main.repo
+        repo.looking = True
+        repo._list()
+        await until(pilot, lambda: first() == "Looking for PRs in pipecat-ai/tail…")
 
 
 def transcript(app: PurrApp) -> str:
@@ -232,7 +260,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         picker=FakePicker(),
         handle_sigint=False,
     )
-    app = PurrApp(purr)
+    app = PurrApp(purr, splash=0)
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus"), remote(2)]
 
     async with app.run_test(size=(140, 45)) as pilot:
@@ -3114,6 +3142,7 @@ async def test_choosing_a_theme(tmp_path, monkeypatch):
     github.open["pipecat-ai/pipecat"] = [remote(1)]
     settings = app.purr.config.config_dir / SETTINGS_FILE
     async with app.run_test(size=(140, 45)) as pilot:
+        await until(pilot, lambda: home(app))  # the keys wait while Purr starts
         # i, then t: the themes, each shown as you move to it (Purr's own colors too);
         # esc goes back to the one you had.
         await pilot.press("i", "t")
@@ -3163,6 +3192,7 @@ async def test_editing_settings_in_purr(tmp_path):
     app, github = make_app(tmp_path)
     path = app.purr.config.config_dir / SETTINGS_FILE
     async with app.run_test(size=(140, 45)) as pilot:
+        await until(pilot, lambda: home(app))  # the keys wait while Purr starts
         # i, then o: settings.toml in Purr's editor, every setting there, commented out.
         await pilot.press("i")
         assert isinstance(app.screen, SettingsScreen)

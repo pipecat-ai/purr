@@ -99,6 +99,7 @@ class RepoView(PRKeys):
         self._failed: set = set()  # PRRefs whose latest review failed
         self._up_next: dict[str, UpNext] = {}  # what's up next in the repo, by PR
         self._listed: str | None = None  # the repo whose PRs the list has
+        self.looking = False  # its first sync's under way: no PRs yet doesn't mean none
         self._folded: dict[str, set[str]] = {}  # repo -> its groups folded (tab)
 
     def compose(self) -> ComposeResult:
@@ -145,6 +146,8 @@ class RepoView(PRKeys):
         self._proposed = await store.proposed(self.repo)
         self._drafted = await store.drafted(self.repo)
         self._failed = await store.failed(self.repo)
+        watched = await store.get_repo(self.repo)
+        self.looking = watched is not None and watched.synced_at is None
         self._up_next = {str(pick.pr): pick for pick in await store.up_next(self.repo)}
         if not self.still_here():
             return  # Purr quit while the store answered
@@ -166,7 +169,7 @@ class RepoView(PRKeys):
         elif self._all:
             options = [Option(Text(f"No PRs match “{self._search}”.", style="dim"), disabled=True)]
         else:
-            options = []
+            options = [Option(Text(self._none_yet(), style="dim"), disabled=True)]
 
         option_list = self.query_one(PRList)
         # Where you'd scrolled to (the wheel, say), for this repo's list drawn again.
@@ -185,6 +188,12 @@ class RepoView(PRKeys):
             first = next((i for i, o in enumerate(options) if not o.disabled), None)
             option_list.highlighted = first if pr is None else pr
         self._show_highlighted()
+
+    def _none_yet(self) -> str:
+        """Why the list's empty: no PRs open in the repo, or none found so far."""
+        if self.looking:
+            return f"Looking for PRs in {self.repo}…"
+        return f"No open PRs in {self.repo}."
 
     def _groups(self, prs: list[PR]) -> list[PRGroup]:
         """The PRs in their groups; empty groups left out."""

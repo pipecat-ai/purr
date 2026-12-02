@@ -38,6 +38,7 @@ from purr.messages import (
     SessionMessage,
     SkillChosen,
     SkillQuestion,
+    Synced,
     WatchRepo,
     payload,
 )
@@ -62,6 +63,7 @@ from purr.tui.keyhelp import KeysScreen, key_groups
 from purr.tui.overview import DetailsCache
 from purr.tui.screens import MainScreen
 from purr.tui.session import SessionState
+from purr.tui.splash import SplashScreen
 from purr.tui.switcher import PurrSwitcher, short_name
 from purr.tui.working import Working
 
@@ -98,6 +100,11 @@ def _at_rest(state: SessionState) -> None:
     state.progress, state.waiting, state.since, state.background = None, False, None, 0
 
 
+# The splash shows at least this long (seconds), so it's seen, not a flicker; only if
+# Purr starts faster than that.
+SPLASH_SECONDS = 0.5
+
+
 def _keep_what_started() -> None:
     """What's there once Purr has started (its modules, Textual's, the first screen) stays
     till it quits: out of the garbage collector's way. A full pass goes through every
@@ -121,6 +128,7 @@ class PurrApp(App):
         purr: The (not yet started) Purr process to host.
         cwd: Directory Purr was launched from; if it's a checkout of a watched
             repo, that repo opens directly.
+        splash: How long the splash shows at least (seconds): see SPLASH_SECONDS.
     """
 
     CSS_PATH = "purr.tcss"
@@ -139,8 +147,11 @@ class PurrApp(App):
         Binding("question_mark", "keys", "Keys", show=False),  # each page shows its own
     ]
 
-    def __init__(self, purr: Purr, *, cwd: Path | None = None):
+    def __init__(self, purr: Purr, *, cwd: Path | None = None, splash: float = SPLASH_SECONDS):
         super().__init__()
+        self._splash = splash
+        self._starting = True  # the splash shows: the keys wait, but q
+        self._purr_starting: asyncio.Future | None = None  # Purr's start (see _start)
         self.scroll_sensitivity_y = 1.0  # the wheel moves a line at a time (Textual's: 2)
         self._use_theme(purr.config.theme)
         self.purr = purr
@@ -205,26 +216,48 @@ class PurrApp(App):
         self.notify(f"Theme: {name} (saved in {path})")
 
     async def on_mount(self) -> None:
-        await self.purr.start(self.bus)
+        """The splash, at once, and Purr starting behind it, in a worker: Textual draws
+        nothing till this returns."""
+        self._screens = [self.push_screen(self.main), self.push_screen(SplashScreen())]
+        self.run_worker(self._start(), group="start")
+
+    async def _start(self) -> None:
+        """Start Purr, and set up where it begins under the splash (the repo you're in, or
+        the repo list): no repo list first, then a jump to the repo. Then the splash goes."""
+        started = time.monotonic()
+        for mounted in self._screens:
+            await mounted
+        # Never cut short (quitting cancels this worker): half started, its store would be
+        # left open. Stopping waits for it instead (see _stop_purr).
+        self._purr_starting = asyncio.ensure_future(self.purr.start(self.bus))
+        await asyncio.shield(self._purr_starting)
         # What's happened since you last looked, including before this run.
         self.alerts = {str(ref): what for ref, what in await self.purr.store.unseen()}
-        await self.push_screen(self.main)
         await self.main.show_home()
         await self._count_needs_you()
-        if self._cwd:
-            self.run_worker(self._open_checkout_repo(self._cwd))
+        unwatched = await self._open_checkout_repo(self._cwd) if self._cwd else None
+        await asyncio.sleep(self._splash - (time.monotonic() - started))
+        await self.pop_screen()
+        self._starting = False
         self.call_after_refresh(_keep_what_started)
+        if unwatched:
+            await self._offer_to_watch(unwatched)
 
-    async def _open_checkout_repo(self, cwd: Path) -> None:
+    async def _open_checkout_repo(self, cwd: Path) -> str | None:
+        """Open the watched repo ``cwd`` is a checkout of. Returns the repo it's a checkout
+        of if it isn't watched, to offer to watch it."""
         candidates = await github_repos(cwd)
         if not candidates:
-            return
+            return None
         watched = {r.name.lower(): r.name for r in await self.purr.store.list_repos()}
         for candidate in candidates:
             if candidate.lower() in watched:
                 await self.open_repo(watched[candidate.lower()])
-                return
-        target = candidates[0]
+                return None
+        return candidates[0]
+
+    async def _offer_to_watch(self, target: str) -> None:
+        """You're in a checkout of a repo Purr doesn't watch: watch it, and open it?"""
         question = f"You're in a checkout of [b]{target}[/b]. Watch it?"
         if not await self.push_screen_wait(ConfirmScreen(question)):
             return
@@ -368,8 +401,11 @@ class PurrApp(App):
         return isinstance(self.screen, ModalScreen)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
-        # Over a dialog, ctrl+n and ctrl+p are its own; and a widget can take any of the
-        # app's keys while it has the focus (TAKES_OVER: the diff moves with ctrl+n/p).
+        # While Purr starts, only q. Over a dialog, ctrl+n and ctrl+p are its own; and a
+        # widget can take any of the app's keys while it has the focus (TAKES_OVER: the diff
+        # moves with ctrl+n/p).
+        if self._starting:
+            return action == "request_quit"
         if action in _GIVEN_WAY and self._modal_open():
             return False
         if action in getattr(self.focused, "TAKES_OVER", ()):
@@ -496,6 +532,11 @@ class PurrApp(App):
     def _prs_updated(self, event: PRListUpdated) -> None:
         self._schedule_reload()
 
+    def _synced(self, event: Synced) -> None:
+        """A poll's done: a repo whose first sync found no PRs says so (no list update)."""
+        if self.location and self.main.repo.looking:
+            self._schedule_reload()
+
     def _pr_changed(self, event: PRChanged) -> None:
         self._tell(event)
         self._schedule_reload()
@@ -588,6 +629,7 @@ class PurrApp(App):
         SkillQuestion: _ask_review_skill,
         SkillChosen: _review_skill_chosen,
         PRListUpdated: _prs_updated,
+        Synced: _synced,
         PRChanged: _pr_changed,
         SessionMessage: _session_message,
         ReviewStarted: _review_started,
@@ -633,7 +675,10 @@ class PurrApp(App):
 
     @work(group="quit")
     async def action_request_quit(self) -> None:
-        """q or ctrl+q: quit, once you say so."""
+        """q or ctrl+q: quit, once you say so (while Purr starts, at once)."""
+        if self._starting:
+            await self.action_quit()
+            return
         if self._modal_open():
             return
         running = len(getattr(self.purr.runner.get_worker(REVIEW_WORKER), "running", ()))
@@ -682,6 +727,8 @@ class PurrApp(App):
         # Nothing on screen needs finishing, and a worker still reading the store
         # (a PR's details, a repo opening) would fail once it's closed.
         await self._cancel_other_workers()
+        if self._purr_starting:  # all of it started, so all of it stops
+            await asyncio.wait([self._purr_starting])
         await self.purr.stop()
 
     async def _cancel_other_workers(self) -> None:
