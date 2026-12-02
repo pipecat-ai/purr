@@ -30,6 +30,7 @@ on: GitHub takes comments only on the diff's lines.
 """
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
@@ -76,6 +77,7 @@ from purr.tui.keys import pane_keys
 from purr.tui.prompt import PromptArea
 from purr.tui.scrolling import glide_to, going_to
 from purr.tui.theme import palette
+from purr.tui.working import Working
 from purr.unpushed import mark_unpushed, only_unpushed
 
 if TYPE_CHECKING:
@@ -671,18 +673,37 @@ class DiffPane(Vertical):
         return cast("PurrApp", self.app)
 
     def compose(self) -> ComposeResult:
+        yield Working(id="diff-working")
         yield DiffView(id="diff")
 
     @property
     def view(self) -> DiffView:
         return self.query_one(DiffView)
 
+    def loading(self, pr: PR) -> None:
+        """The PR's diff on its way: the pane at once, empty, a line moving till it's in
+        (a rebase fetches the base first; a diff git can't make comes from GitHub)."""
+        self.pr, self._diff, self._threads, self._only = pr, PRDiff(diff=""), [], False
+        self._files = ()
+        self.border_title = f"Diff #{pr.number}"
+        self.view.load(())
+        self.view.show([])
+        self.query_one(Working).start(time.monotonic(), doing="Getting the diff")
+
+    def loaded(self) -> None:
+        """The diff's in (or the pane's closed): the line stops."""
+        self.query_one(Working).stop()
+
     async def show(self, pr: PR, diff: PRDiff) -> None:
         """The PR's diff at its head (with what the agent committed that's not pushed yet),
         with what's been said on it: first, on the PR itself (the conversation), then file
-        by file."""
+        by file. Read in a thread: a big diff takes a while, and the line keeps moving."""
         self.pr, self._diff, self._threads, self._only = pr, diff, [], False
-        self._files = (CONVERSATION, *_files(diff))
+        files = await asyncio.to_thread(_files, diff)
+        if self._diff is not diff:
+            return  # another came meanwhile
+        self.loaded()
+        self._files = (CONVERSATION, *files)
         self.border_title = _diff_title(pr, diff)
         self.view.load(self._files)
         comments = await self._comments()
@@ -708,6 +729,7 @@ class DiffPane(Vertical):
         comments = await self._comments(files)  # first: what follows happens at once
         if self._diff is not diff:
             return  # another came meanwhile
+        self.loaded()  # it came while the pane was waiting for it
         view = self.view
         opened = {file.path for i, file in enumerate(view.files) if i in view.opened}
         here = view.current()
@@ -812,7 +834,12 @@ class DiffPane(Vertical):
     async def action_repo(self, action: str) -> None:
         await self.purr_app.main.repo.run_action(action)
 
+    # What works on the diff's lines: not while it's on its way (nothing there yet).
+    _ON_LINES = {"ask", "comment", "reply", "remove", "toggle_all", "only_unpushed", "next_change"}
+
     def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action in self._ON_LINES and not self._files:
+            return False
         if parameters == ("approve",):
             return bool(self.purr_app.main.repo.a_does())
         if action == "reply":  # on a comment on GitHub; elsewhere r reviews (the repo's)

@@ -2386,6 +2386,56 @@ async def test_tab_shows_the_lines_around_the_changes(tmp_path):
         assert texts()[-1].endswith("⋯ 1 more line (tab)")
 
 
+async def test_d_opens_the_diff_at_once_while_its_on_its_way(tmp_path):
+    """d doesn't wait for the diff (a rebase fetches the base first, a big one takes a
+    while): the pane opens at once, a line moving in it till the diff's in."""
+    from purr.models import PRRef
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(7)]
+    ref = PRRef("pipecat-ai/pipecat", 7)
+    github.diffs[ref] = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-a\n+b\n"
+    arrived = asyncio.Event()
+    fetch = github.pr_diff
+
+    async def slow_diff(pr):
+        await arrived.wait()
+        return await fetch(pr)
+
+    github.pr_diff = slow_diff
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: pr_ids(app) == [str(ref)])
+        repo = app.main.repo
+        line = repo.diff.query_one("#diff-working")
+
+        def waiting() -> str:
+            return str(line.render()) if line.display else ""
+
+        def shown() -> list[str]:
+            return [row.text.plain for row in repo.diff.view._rows]
+
+        await pilot.press("d")
+        await until(pilot, lambda: repo.diff_shown and "Getting the diff…" in waiting())
+        assert focused(app) == "diff" and repo.diff.border_title == "Diff #7"
+        await until(pilot, lambda: "Close" in footer(app) and "Comment" not in footer(app))
+        # Closed before it's in: it stays closed when it comes.
+        await pilot.press("d")
+        await until(pilot, lambda: not repo.diff_shown)
+        assert not waiting()
+        arrived.set()
+        await until(pilot, lambda: app.details.diff(app.main.repo.selected_pr()) is not None)
+        await pilot.pause(0.1)
+        assert not repo.diff_shown
+        # Opened again, it's there: no line.
+        await pilot.press("d")
+        await until(pilot, lambda: any("+b" in text for text in shown()))
+        assert not waiting()
+        await until(pilot, lambda: "Comment" in footer(app))
+
+
 async def test_e_opens_every_file_then_shows_them_whole_then_closes_them(tmp_path):
     from purr.models import PRRef
 

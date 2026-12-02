@@ -630,13 +630,7 @@ class RepoView(PRKeys):
         pr = self.selected_pr()
         if not pr:
             return
-        error = await self._fetch_diff(pr) if self.purr_app.details.diff(pr) is None else None
-        if (diff := self.purr_app.details.diff(pr)) is None:
-            why = f" ({error})" if error else ""
-            message = f"Couldn't get the diff{why}. D opens it in your pager."
-            self.notify(message, severity="warning")
-            return
-        await self.diff.show(pr, diff)
+        self.diff.loading(pr)  # at once, a line moving till the diff's in
         self._before_diff = self.app.focused  # the list, or the PR's pane
         self._left = "diff"
         self.query_one("#prs-pane").display = False
@@ -644,11 +638,27 @@ class RepoView(PRKeys):
         self.diff.add_class("-wide")
         self.diff.view.focus()
         self.refresh_bindings()  # esc zooms out
+        self.run_worker(self._show_diff(pr), group="diff-open", exclusive=True)
+
+    async def _show_diff(self, pr: PR) -> None:
+        """The PR's diff, fetched if it isn't yet, in the pane opened for it: unless it's
+        closed by then, or shows another PR's. If it can't be had, the pane closes."""
+        error = await self._fetch_diff(pr) if self.purr_app.details.diff(pr) is None else None
+        if not (self.diff_shown and self.diff.pr and self.diff.pr.ref == pr.ref):
+            return
+        if (diff := self.purr_app.details.diff(pr)) is None:
+            self.close_diff()
+            why = f" ({error})" if error else ""
+            message = f"Couldn't get the diff{why}. D opens it in your pager."
+            self.notify(message, severity="warning")
+            return
+        await self.diff.show(pr, diff)
 
     def close_diff(self) -> None:
         """The list and the PR's pane again, in place of the diff, the focus back where it
         was when the diff opened (the list, or the PR's pane)."""
         self._left = "list"
+        self.diff.loaded()
         self.diff.display = False
         self.diff.remove_class("-wide")
         self.session.display = True
