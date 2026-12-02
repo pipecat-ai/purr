@@ -28,6 +28,11 @@ os.environ["PURR_CONFIG_DIR"] = str(HOME / ".config" / "purr")  # never your own
 os.environ["PURR_DATA_DIR"] = str(HOME / ".local" / "share" / "purr")
 sys.path.insert(0, str(ROOT))
 
+import purr  # noqa: E402
+
+# The version the GIF shows: this build's, without its dev part (0.6.1.dev14: 0.6.1).
+purr.__version__ = re.sub(r"\.dev\d+.*$", "", purr.__version__)
+
 from loguru import logger  # noqa: E402
 from rich.console import Console  # noqa: E402
 
@@ -391,17 +396,18 @@ def make_app() -> tuple[PurrApp, FakeGitHub]:
         picker=DemoPicker(),
         handle_sigint=False,
     )
-    return PurrApp(purr), github
+    return PurrApp(purr, splash=1.5), github  # long enough to catch
 
 
 async def story(app: PurrApp, record: Recorder) -> None:
     pilot = record.pilot
+    await record.shot(2.0)  # the splash, while Purr starts
     await app.bus.request(WatchRepo(repo=REPO))
     while not await app.purr.store.pending_actions(PRRef(REPO, FIX)):
         await pilot.pause(0.05)  # #7012's review: done, and waiting on you
     while len(await app.purr.store.up_next(REPO)) < len(UP_NEXT):
         await pilot.pause(0.05)  # the lead's picks: what's up next
-    await until(pilot, lambda: len(app.repo_names) == 1)
+    await until(pilot, lambda: len(app.repo_names) == 1 and not app._starting)
     await app.main.repos.reload()
     await record.shot(2.5)  # home: your repos, yours, what needs you, what's up next
 

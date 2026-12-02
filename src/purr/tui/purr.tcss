@@ -14,6 +14,12 @@
     color: $warning;
 }
 
+#version {
+    width: auto;
+    margin-left: 2;
+    color: $text-muted;
+}
+
 #views, #repos, #repo {
     height: 1fr;
 }

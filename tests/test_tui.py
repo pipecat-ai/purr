@@ -169,6 +169,25 @@ async def test_launching_in_a_checkout_offers_to_watch_it(tmp_path):
         assert {screen for screen, _ in seen} == {"SplashScreen"}
 
 
+async def test_purrs_version_shows_in_the_splash_and_the_top_bar(tmp_path):
+    from rich.console import Console
+    from textual.widgets import Static
+
+    import purr
+    from purr.tui.splash import SplashScreen
+
+    app, github = make_app(tmp_path)
+    app._splash = 0.5
+    shown = f"v{purr.__version__}"
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert isinstance(app.screen, SplashScreen)
+        console = Console(width=120, record=True, file=io.StringIO())
+        console.print(app.screen._drawn())
+        assert shown in console.export_text()
+        await until(pilot, lambda: home(app))
+        assert str(app.main.query_one("#version", Static).render()) == shown
+
+
 async def test_a_repo_with_no_prs_says_so(tmp_path):
     """An empty list would look broken: it says why it's empty."""
     app, github = make_app(tmp_path)
