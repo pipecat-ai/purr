@@ -115,6 +115,55 @@ async def test_add_poll_and_remove_a_repo(setup):
     assert await store.list_prs() == []
 
 
+async def test_starting_catches_up_first_then_syncs_fully():
+    """At startup, a repo synced before first catches up on what changed while Purr was
+    closed, one quick search: a PR merged meanwhile goes at once. Its full sync (a request
+    per 100 open PRs) comes right after."""
+    async with Store.connect(":memory:") as store:
+        await store.add_repo("pipecat-ai/pipecat")
+        await store.apply_sync(upserts=[remote(1).to_pr("me"), remote(2).to_pr("me")])
+        await store.mark_synced(["pipecat-ai/pipecat"], at="2026-11-30T10:00:00+00:00")
+        github = FakeGitHub()
+        github.updates["pipecat-ai/pipecat"] = [remote(1, state=GHState.MERGED)]
+        github.open["pipecat-ai/pipecat"] = [remote(2)]
+        client = Client()
+        runner = WorkerRunner(handle_sigint=False)
+        worker = GitHubWorker(store=store, github=github, interval=3600)
+        await runner.add_workers(worker, client)
+        task = asyncio.create_task(runner.run(auto_end=False))
+        try:
+            await client.next_event(PRListUpdated)
+            assert [pr.number for pr in await store.list_prs()] == [2]
+            await client.next_event(Synced)
+            await client.next_event(Synced)
+        finally:
+            await runner.end()
+            await asyncio.wait_for(task, 5)
+    assert github.calls == [
+        ([], {"pipecat-ai/pipecat": "2026-11-30T09:55:00Z"}),  # a little before, to be safe
+        (["pipecat-ai/pipecat"], {}),
+    ]
+
+
+async def test_the_list_shows_before_the_replies_are_read(setup):
+    """Reading replies takes a request per 20 PRs: the list doesn't wait for them."""
+    store, github, worker, client = setup
+    await client.next_event(Synced)
+    github.assigned = [remote(5)]
+    read = asyncio.Event()
+
+    async def standing(refs):
+        await read.wait()
+        return {}
+
+    github.standing = standing
+    polling = asyncio.create_task(worker.poll())
+    await client.next_event(PRListUpdated)
+    assert not polling.done()
+    read.set()
+    await polling
+
+
 async def test_a_push_the_searches_havent_seen_is_no_news(setup):
     """Right after Purr pushes, the searches can still have the head from before. The PR
     itself has the one pushed: no new commits, nothing to re-review."""
