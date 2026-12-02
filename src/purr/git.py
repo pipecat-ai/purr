@@ -897,31 +897,33 @@ class GitRepos:
             return []
         return sorted({path for found in names for path in found.split("\0") if path})
 
-    async def moved(self, pr: PR, local: Local, files: Sequence[str]) -> str:
+    async def moved(self, pr: PR, local: Local, files: Sequence[str], since: str = "") -> str:
         """How the agent's commits changed the PR's ``files`` (see pr_files; a diff with no
-        context): where lines of the PR's head are now. Empty if git can't tell."""
+        context): where lines of the PR's head are now. From ``since`` instead (the PR
+        replayed, see :meth:`replayed`), what they changed in it. Empty if git can't tell."""
         if not files:
             return ""
         clone = self.clone_path(pr.repo)
         try:
             return await self._git(
-                clone, *_CHANGES, pr.head_sha, local.head, "--", *files, env=_LITERAL
+                clone, *_CHANGES, since or pr.head_sha, local.head, "--", *files, env=_LITERAL
             )
         except GitError:
             return ""
 
-    async def pr_changes(self, pr: PR, local: Local, files: Sequence[str]) -> str:
+    async def pr_changes(self, pr: PR, local: Local, files: Sequence[str], upto: str = "") -> str:
         """How the PR on GitHub changes its base in its ``files`` (see pr_files; a diff with
         no context), from where its diff with what's ``local`` starts (see local_diff):
         which of the base's lines the PR keeps, so those the agent removed are told from
-        those the PR did. Empty if git can't tell."""
+        those the PR did. Up to ``upto`` instead of its head (the PR replayed there, see
+        :meth:`replayed`). Empty if git can't tell."""
         if not files:
             return ""
         clone = self.clone_path(pr.repo)
         try:
             start = await self._git(clone, "merge-base", _base_ref(pr.base), local.head)
             return await self._git(
-                clone, *_CHANGES, start.strip(), pr.head_sha, "--", *files, env=_LITERAL
+                clone, *_CHANGES, start.strip(), upto or pr.head_sha, "--", *files, env=_LITERAL
             )
         except GitError:
             return ""
@@ -930,13 +932,40 @@ class GitRepos:
         """Whether the PR's diff with what's ``local`` (see local_diff) starts where its diff
         on GitHub does, so the base's lines are numbered as there: not after a rebase, or
         a merge of the base's latest. False if git can't tell."""
-        clone, base = self.clone_path(pr.repo), _base_ref(pr.base)
         try:
-            here = await self._git(clone, "merge-base", base, local.head)
-            there = await self._git(clone, "merge-base", base, pr.head_sha)
+            here, there = await self._starts(pr, local)
         except GitError:
             return False
         return here == there
+
+    async def replayed(self, pr: PR, local: Local) -> str:
+        """The PR as it'd be where its diff with what's ``local`` starts (see local_diff),
+        to tell what the agent changed in it: its head, or after a rebase (or a merge of
+        the base's latest) its changes replayed there, as a tree. Where they conflict with
+        the base's, the PR's win: the agent's fix is told from the PR's lines, and the
+        base's latest isn't taken for the agent's. The PR's head if git can't tell."""
+        clone = self.clone_path(pr.repo)
+        try:
+            here, there = await self._starts(pr, local)
+            if here == there:
+                return pr.head_sha
+            merged = await self._git(
+                clone, "merge-tree", "--write-tree", "-X", "theirs", f"--merge-base={there}",
+                here, pr.head_sha, ok=(0, 1),  # 1: conflicts, the PR's version left in
+            )  # fmt: skip
+        except GitError:
+            return pr.head_sha
+        return merged.split("\n", 1)[0].strip() or pr.head_sha
+
+    async def _starts(self, pr: PR, local: Local) -> tuple[str, str]:
+        """Where the PR's diff with what's ``local`` starts, and where its diff on GitHub
+        does: where each leaves the base."""
+        clone, base = self.clone_path(pr.repo), _base_ref(pr.base)
+        here, there = await asyncio.gather(
+            self._git(clone, "merge-base", base, local.head),
+            self._git(clone, "merge-base", base, pr.head_sha),
+        )
+        return here.strip(), there.strip()
 
     async def diff(self, pr: PR) -> str | None:
         """The PR's diff from the clone; None if the clone doesn't have it (yet)."""

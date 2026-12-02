@@ -103,7 +103,8 @@ def _files(diff: PRDiff, only: bool = False) -> tuple[File, ...]:
     files = parse(diff.diff)
     if not diff.unpushed:
         return files
-    marked = mark_unpushed(files, diff.moved, diff.pr_changes)
+    agents = diff.moved if diff.agents is None else diff.agents
+    marked = mark_unpushed(files, agents, diff.pr_changes)
     return only_unpushed(marked) if only else marked
 
 

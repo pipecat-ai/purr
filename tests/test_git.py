@@ -529,6 +529,67 @@ async def test_the_diff_marks_what_the_agent_changed(tmp_path, upstream):
     assert await repos.same_base(pr, local)
 
 
+async def test_after_a_rebase_mains_latest_isnt_the_agents(tmp_path, upstream):
+    """After the agent rebases, what it changed is told from the PR replayed on main's
+    latest: main's changes to the PR's files aren't the agent's. Where the PR conflicts
+    with main, the PR's lines win, and the agent's fix is told from them."""
+    notes = "".join(f"{n}\n" for n in range(1, 10))
+    (upstream / "notes.txt").write_text(notes)
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "notes")
+    git(upstream, "checkout", "-q", "feature")
+    git(upstream, "rebase", "-q", "main")
+    (upstream / "notes.txt").write_text(notes.replace("2\n", "2 pr\n").replace("5\n", "5 pr\n"))
+    git(upstream, "commit", "-qam", "pr")
+    git(upstream, "update-ref", "refs/pull/7/head", "HEAD")
+    git(upstream, "checkout", "-q", "main")
+    repos = GitRepos(tmp_path / "data", clone_command=local_clone(upstream))
+    head = git(upstream, "rev-parse", "feature")
+    pr = open_pr(7, head)
+    path = await repos.checkout(pr.ref, head)
+
+    # Main moves on: a line away from the PR's, and one the PR changed too.
+    (upstream / "notes.txt").write_text(notes.replace("5\n", "5 main\n").replace("8\n", "8 main\n"))
+    git(upstream, "commit", "-qam", "main moved")
+    # The agent rebases: a line of its own, and its fix for the conflict.
+    git(path, "fetch", "-q", str(upstream), "main")
+    git(path, "reset", "-q", "--hard", "FETCH_HEAD")
+    (path / "a.txt").write_text("two\n")
+    (path / "notes.txt").write_text(
+        notes.replace("2\n", "2 pr\n").replace("3\n", "3\nagent\n").replace("5\n", "5 agent\n")
+        .replace("8\n", "8 main\n")
+    )  # fmt: skip
+    git(path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "Rebased")
+    local = await repos.local(pr)
+    assert local == Local(git(path, "rev-parse", "HEAD"), 0)
+    diff = await repos.local_diff(pr, local)
+    assert diff
+
+    files = await repos.pr_files(pr, local)
+    replayed = await repos.replayed(pr, local)
+    assert replayed != head
+    a, notes_file = mark_unpushed(
+        parse(diff),
+        await repos.moved(pr, local, files, since=replayed),
+        await repos.pr_changes(pr, local, files, upto=replayed),
+    )
+    assert not any(line.unpushed for line in a.lines)  # the PR's, as it was
+    assert [(line.text, line.unpushed) for line in notes_file.lines[1:]] == [
+        (" 1", False),
+        ("-2", False),  # the PR's
+        ("+2 pr", False),
+        (" 3", False),
+        ("+agent", True),  # the agent's own
+        (" 4", False),
+        ("-5 main", False),  # main's, which the PR's line took the place of
+        ("-5 pr", True),  # the PR's line, which the agent changed: put back
+        ("+5 agent", True),
+        (" 6", False),
+        (" 7", False),
+        (" 8 main", False),  # main's latest: not the agent's
+    ]
+
+
 async def test_dropping_what_the_agent_committed(tmp_path, upstream):
     """Back on the PR's head: the commits kept, uncommitted changes stashed, and the agent
     told once."""

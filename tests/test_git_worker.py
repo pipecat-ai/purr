@@ -6,9 +6,10 @@ import pytest
 from pipecat.workers.base_worker import BaseWorker
 from pipecat.workers.runner import WorkerRunner
 
+from purr.git import Local
 from purr.github import GitHubError
 from purr.jobs import Failed, request
-from purr.messages import GetDiff, GetFile, GetWorktree, PRListUpdated
+from purr.messages import GetDiff, GetFile, GetWorktree, PRDiff, PRListUpdated
 from purr.models import PR, PRRef
 from purr.store import Store
 from purr.workers import GitWorker
@@ -59,6 +60,28 @@ async def test_diffs_come_from_the_clone_or_else_github(setup):
     github.pr_diff = refused
     with pytest.raises(Failed, match="maximum number of files"):
         await client.diff(remote.ref)
+
+
+async def test_after_a_rebase_the_agents_changes_are_told_from_the_pr_replayed(setup):
+    """With what the agent committed: after a rebase, what it changed is told from the PR
+    replayed where the diff starts; otherwise from the PR's head. Comments still move
+    from the PR's head."""
+    store, repos, github, client = setup
+    rebased, on_top = pr("a/b", 1), pr("a/b", 2)
+    await store.apply_sync(upserts=[rebased, on_top])
+    repos.locals = {rebased.ref: Local("f00d", 0), on_top.ref: Local("beef", 1)}
+    repos.local_diffs = {rebased.ref: "rebased", on_top.ref: "on top"}
+    repos.moves = {rebased.ref: "from the head", on_top.ref: "from the head"}
+    repos.replays = {rebased.ref: "replayed tree"}
+    repos.agents = {rebased.ref: "from the replay"}
+
+    async def diff(ref: PRRef) -> PRDiff:
+        return await request(client, GetDiff(pr=ref), timeout=5)
+
+    got = await diff(rebased.ref)
+    assert (got.agents, got.moved) == ("from the replay", "from the head")
+    got = await diff(on_top.ref)
+    assert (got.agents, got.moved) == (None, "from the head")
 
 
 async def test_files_at_the_prs_head_come_from_the_clone_or_else_github(setup):

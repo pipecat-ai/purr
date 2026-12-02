@@ -362,8 +362,12 @@ class PRDiff:
         moved: How those commits changed the PR's files (a diff with no context), to move
             what's said on lines of the PR as on GitHub to where they are now, and to mark
             the lines they added.
+        agents: After a rebase, or a merge of the base's latest, how the commits changed
+            the PR replayed where ``diff`` starts (a diff with no context): to mark the
+            lines they added, not the base's latest. None: it's ``moved``.
         pr_changes: How the PR on GitHub changes its base (a diff with no context), from
-            where ``diff`` starts: to mark the base's lines the commits removed, not the PR.
+            where ``diff`` starts (replayed there, with ``agents``): to mark the base's
+            lines the commits removed, not the PR.
         same_base: Whether ``diff`` starts where the PR's on GitHub does (not rebased), so
             its base's lines are numbered as GitHub has them, to comment on.
     """
@@ -372,6 +376,7 @@ class PRDiff:
     unpushed: str = ""
     commits: int = 0
     moved: str = ""
+    agents: str | None = None
     pr_changes: str = ""
     same_base: bool = True
 

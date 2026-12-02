@@ -172,11 +172,18 @@ class FakeRepos:
     async def pr_files(self, pr, local):
         return ["every file"]
 
-    async def moved(self, pr, local, files):
+    async def moved(self, pr, local, files, since=""):
+        """From ``moves`` (PRRef -> diff); since the PR replayed, from ``agents``."""
+        if since and since != pr.head_sha:
+            return getattr(self, "agents", {}).get(pr.ref, "")
         return getattr(self, "moves", {}).get(pr.ref, "")
 
-    async def pr_changes(self, pr, local, files):
+    async def pr_changes(self, pr, local, files, upto=""):
         return getattr(self, "pr_changed", {}).get(pr.ref, "")
+
+    async def replayed(self, pr, local):
+        """From ``replays``: PRRef -> the PR replayed where what's local starts."""
+        return getattr(self, "replays", {}).get(pr.ref, pr.head_sha)
 
     async def same_base(self, pr, local):
         return pr.ref not in getattr(self, "rebased", set())
