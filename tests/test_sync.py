@@ -241,6 +241,21 @@ def test_incremental_updates():
     ]
 
 
+def test_your_own_pr_merged_goes_on_the_next_poll():
+    """A repo's searches leave your own PRs out, so an incremental poll's can't say one's
+    gone: the searches across repos do. Merged, it's looked up and goes at once."""
+    snapshot = Snapshot(open={}, assigned=[], updates={"pipecat-ai/pipecat": []}, viewer="me")
+    mine = stored(9, state=PRState.DONE, authored=True, assigned_to_me=True)
+    current = [mine, stored(5, state=PRState.DONE)]  # 5: someone else's, not updated
+
+    ref = PRRef("pipecat-ai/pipecat", 9)
+    assert missing_reviewed(current, snapshot, WATCHED) == [ref]
+    statuses = {ref: PRStatus(GHState.MERGED, "aaa")}
+    plan = plan_sync(current, snapshot, watched=WATCHED, statuses=statuses)
+    assert plan.gh_states == {ref: GHState.MERGED}
+    assert changes(plan) == [(9, PRChange.MERGED)]
+
+
 def test_prs_others_are_on_stay_listed():
     taken = remote(2, assignees=("alice",))
     snapshot = Snapshot(open={"pipecat-ai/pipecat": [remote(1), taken]}, assigned=[], viewer="me")

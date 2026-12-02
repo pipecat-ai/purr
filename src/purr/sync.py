@@ -70,12 +70,17 @@ def _updated(snapshot: Snapshot) -> tuple[list, set[PRRef]]:
     return listed, out
 
 
-def _covered(ref: PRRef, snapshot: Snapshot, watched: set[str]) -> bool:
-    """Whether the snapshot says for sure that this PR is in none of the searches."""
+def _covered(pr: PR, snapshot: Snapshot, watched: set[str]) -> bool:
+    """Whether the snapshot says for sure that this PR is in none of the searches.
+
+    Your own PRs are only ever in the searches across repos (a repo's leave them out), so
+    those say it: merged, one is gone from them on the next poll, not the next full sync.
+    """
     searches = (snapshot.assigned, snapshot.requested, snapshot.involved)
     if any(found is None for found in searches):
         return False
-    if ref.repo not in watched or ref.repo in snapshot.open:
+    ref = pr.ref
+    if pr.authored or ref.repo not in watched or ref.repo in snapshot.open:
         return True
     return ref.repo in snapshot.updates and ref in _updated(snapshot)[1]
 
@@ -149,7 +154,7 @@ def missing_reviewed(
         for pr in current
         if pr.ref not in seen
         and pr.state != PRState.NOT_REVIEWED
-        and _covered(pr.ref, snapshot, watched)
+        and _covered(pr, snapshot, watched)
     ]
 
 
@@ -215,7 +220,7 @@ def plan_sync(
             _plan_found_again(plan, old, new, statuses.get(ref), watched=ref.repo in watched)
     me = snapshot.viewer or ""
     for ref, old in current_by_ref.items():
-        if ref not in seen and _covered(ref, snapshot, watched):
+        if ref not in seen and _covered(old, snapshot, watched):
             _plan_gone(plan, old, statuses.get(ref), me=me, watched=ref.repo in watched)
     return plan
 
