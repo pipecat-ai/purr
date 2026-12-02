@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- In the diff, `e` now has three steps: it opens every file, then shows them
+  whole (the lines around the changes too), then closes them. The key bar says
+  which comes next.
+  (PR [#106](https://github.com/pipecat-ai/purr/pull/106))
+
+### Changed
+
+- In the diff, where each hunk starts, and the lines you can show with `tab`,
+  now have a band across the row, so you see them at a glance, the cursor there
+  or not.
+  (PR [#107](https://github.com/pipecat-ai/purr/pull/107))
+
+### Fixed
+
+- Quitting the pager (`D`), the shell (`!`) or Claude Code (`c`) could leave
+  Purr frozen instead of coming back, when a review was running. Purr now stops
+  drawing while another program has the terminal.
+  (PR [#105](https://github.com/pipecat-ai/purr/pull/105))
+
 ## [0.7.3] - 2026-12-02
 
 ### Fixed
