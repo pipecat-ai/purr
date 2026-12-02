@@ -699,7 +699,7 @@ async def test_opening_a_new_pr(tmp_path):
             }]  # fmt: skip
             opened = PRRef(REF.repo, 7000)
             assert posted.opened == str(opened) and posted.url.endswith("/pull/7000")
-            assert writer.assigned == [opened]
+            assert writer.assigned == [opened] and repos.heads == [(opened, "e0b9581")]
             mine = await store.get_pr(opened)
             assert mine.authored and mine.assigned_to_me and mine.head_sha == "e0b9581"
             assert (await store.get_pr(REF)).state == PRState.NEEDS_YOU  # still yours to decide

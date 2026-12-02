@@ -218,6 +218,10 @@ class FakeRepos:
         if (repo, commit, branch) not in getattr(self, "branches", []):
             self.branches = [*getattr(self, "branches", []), (repo, commit, branch)]
 
+    async def pr_at(self, ref, commit):
+        """Records ``(ref, commit)`` in ``heads``."""
+        self.heads = [*getattr(self, "heads", []), (ref, commit)]
+
     async def drop(self, ref, onto):
         """Records ``(ref, onto)`` in ``dropped``, to tell the agent (take_dropped);
         ``drop_error`` raises."""

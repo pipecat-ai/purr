@@ -521,7 +521,8 @@ class GitRepos:
     async def push(self, ref: PRRef, commit: str, *, repo: str, branch: str, onto: str) -> None:
         """Push ``commit`` to ``branch`` in ``repo`` (the PR's head), only while that branch
         is still at ``onto`` (a lease: nobody pushed since). On top of it, or in its place
-        (a rebase): the lease lets git replace the branch. Raises GitError if refused."""
+        (a rebase): the lease lets git replace the branch. Raises GitError if refused. Then
+        the PR's head in the clone is ``commit`` (see pr_at)."""
         clone = self.clone_path(ref.repo)
         async with self._lock(ref.repo):
             origin = (await self._git(clone, "remote", "get-url", "origin")).strip()
@@ -532,6 +533,16 @@ class GitRepos:
                 f"--force-with-lease=refs/heads/{branch}:{onto}",
                 push_url(origin, ref.repo, repo),
                 f"{commit}:refs/heads/{branch}",
+            )
+            await self._git(clone, "update-ref", f"{PR_REFS}/{ref.number}", commit)
+
+    async def pr_at(self, ref: PRRef, commit: str) -> None:
+        """The PR's head in the clone is ``commit``: Purr just pushed it, so the clone has
+        it. Its diff then comes from the clone at once, not from GitHub, which takes a
+        moment after a push to show it (and gave the diff from before)."""
+        async with self._lock(ref.repo):
+            await self._git(
+                self.clone_path(ref.repo), "update-ref", f"{PR_REFS}/{ref.number}", commit
             )
 
     async def new_branch(
