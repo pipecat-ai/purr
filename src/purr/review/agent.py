@@ -370,6 +370,17 @@ def rereview_prompt(old_sha: str | None, new_sha: str, skill: str | None = None)
     )
 
 
+def pushed_prompt(commit: str) -> str:
+    """The follow-up once Purr pushed the agent's commits, in the same session: its findings
+    were of the PR before them, and one they resolved would still keep you from approving."""
+    return (
+        f"Purr pushed your commits: the PR's head is now {commit}. Your findings were of the "
+        "PR before them. Say in a line or two which of them the commits resolve and which "
+        "still stand. Then call submit_review with the findings that still stand (none, if "
+        "the commits resolve them all) and propose_action with what to post now."
+    )
+
+
 def review_prompt(pr: PR, skill: str | None = None) -> str:
     """What starts a review: the repo's own review skill, if it has one Purr uses."""
     if skill:

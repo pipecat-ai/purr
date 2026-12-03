@@ -54,6 +54,7 @@ from purr.models import (
     Depth,
     Finding,
     GHState,
+    Outcome,
     PendingAction,
     PRComment,
     PRHead,
@@ -78,6 +79,7 @@ from purr.review.agent import (
     describe_tool_use,
     dropped_note,
     news_note,
+    pushed_prompt,
     quote_note,
     replies_note,
     rereview_prompt,
@@ -259,6 +261,8 @@ class ReviewWorker(BaseWorker):
         await super().on_bus_message(message)
         if isinstance(message, SaidOnGitHub):
             await self._said_on_github(PRRef.parse(message.pr), message.said)
+        elif isinstance(message, ActionResolved) and message.approved:
+            self.create_task(self._pushed(message.action_id), f"{self}::pushed")
 
     async def on_activated(self, args: dict | None) -> None:
         await super().on_activated(args)
@@ -333,6 +337,33 @@ class ReviewWorker(BaseWorker):
             )
         await self._progress(ref, "Re-reviewing new commits")
         return True
+
+    async def _pushed(self, action_id: str) -> None:
+        """Purr pushed the agent's commits (you approved them): its review's findings were
+        of the PR before them. If it found issues, the agent says which the commits resolve
+        and submits those that still stand (see pushed_prompt), so the PR can be approved
+        once none do, without a review all over again."""
+        action = await self._store.get_pending_action(action_id)
+        if not action or action.kind != ActionKind.PUSH or action.status != ActionStatus.EXECUTED:
+            return
+        ref, prompt = action.pr, pushed_prompt(action.payload["commit"])
+        async with self._start_lock:
+            pr, review = await self._store.get_pr(ref), await self._store.latest_review(ref)
+            if pr is None or not await self._found_issues(review):
+                return
+            if run := self._runs.get(ref):  # at work already: it takes it up at its next step
+                run.inbox.put_nowait(prompt)
+                return
+            self._launch(
+                pr, review, prompt=prompt, resume=True, followup=True, queued=False, kind="pushed"
+            )
+        await self._progress(ref, "Checking what the push resolved")
+
+    async def _found_issues(self, review: Review | None) -> bool:
+        """Whether the review, finished in a session, found issues (not just nits)."""
+        if review is None or review.status != ReviewStatus.FINISHED or not review.session_id:
+            return False
+        return Outcome.of(await self._store.findings(review.id)).found
 
     # -- Jobs ---------------------------------------------------------------------
 

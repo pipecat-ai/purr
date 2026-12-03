@@ -44,6 +44,7 @@ from purr.models import (
     ActionKind,
     ActionStatus,
     Depth,
+    PendingAction,
     PRHead,
     PRRef,
     PRState,
@@ -1339,6 +1340,61 @@ async def test_your_own_pr_gets_no_verdict_and_rests_after_its_review(make):
     await s.client.request(SendMessage(pr=REF, text="Say it"))
     await eventually(lambda: s.store.pending_actions(REF))
     await eventually(lambda: rests(PRState.NEEDS_YOU))
+
+
+async def test_after_its_push_the_agent_says_which_findings_still_stand(make):
+    """Once Purr pushes the agent's commits, its findings were of the PR before them: the
+    agent says which the commits resolve and submits those that still stand, in the same
+    session. None left, and the PR can be approved. A review that found no issues needs
+    no word, nor does approving anything else."""
+    s = await make()
+    reviews = s.runner.get_worker(REVIEW_WORKER)
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: REF not in reviews.running and s.client.of(ReviewFinished))
+    first = s.agent.runs[0]["session_id"]
+
+    async def decided(kind: ActionKind, payload: dict, status: ActionStatus) -> PendingAction:
+        """What the agent proposes now, decided: what was proposed before set aside."""
+        for action in await s.store.pending_actions(REF):
+            await s.store.transition_action(
+                action.id, expected=ActionStatus.PENDING, new=ActionStatus.DISMISSED
+            )
+        action = await s.store.add_pending_action(REF, kind=kind, description="", payload=payload)
+        await s.store.transition_action(
+            action.id, expected=ActionStatus.PENDING, new=ActionStatus.APPROVED
+        )
+        if status == ActionStatus.EXECUTED:
+            await s.store.transition_action(action.id, expected=ActionStatus.APPROVED, new=status)
+        return action
+
+    async def pushed(commit: str) -> None:
+        action = await decided(ActionKind.PUSH, {"commit": commit}, ActionStatus.EXECUTED)
+        await s.store.pushed(REF, commit)
+        resolved = ActionResolved(source="github", pr=str(REF), action_id=action.id, approved=True)
+        await s.client.send_bus_message(resolved)
+
+    s.agent.findings[REF] = []  # the commits resolve the race it found
+    s.agent.proposes = (ActionKind.APPROVE, "Approve", {"body": ""})
+    await pushed(FIX)
+    await eventually(lambda: len(s.agent.runs) == 2)
+    run = s.agent.runs[1]
+    assert run["prompt"].startswith(f"Purr pushed your commits: the PR's head is now {FIX}.")
+    assert run["resume"] and run["session_id"] == first
+    await eventually(lambda: REF not in reviews.running)
+    review = await s.store.latest_review(REF)
+    assert (review.head_sha, await s.store.findings(review.id)) == (FIX, [])
+    [approve] = await s.store.pending_actions(REF)
+    assert approve.kind == ActionKind.APPROVE  # a approves it
+    assert await s.state() == PRState.NEEDS_YOU
+
+    # No issues stand now: another push, or a comment posted, needs no word from it.
+    await pushed("f00d" * 10)
+    posted = await decided(ActionKind.COMMENT, {"body": "Thanks"}, ActionStatus.EXECUTED)
+    resolved = ActionResolved(source="github", pr=str(REF), action_id=posted.id, approved=True)
+    await s.client.send_bus_message(resolved)
+    await asyncio.sleep(0.1)
+    assert len(s.agent.runs) == 2
 
 
 async def test_the_agent_proposes_pushing_its_commits(make):
