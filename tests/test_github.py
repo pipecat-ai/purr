@@ -276,7 +276,7 @@ async def test_snapshot_incremental_and_pages():
     assert list(snapshot.open) == ["a/full"]
     updates = snapshot.updates["a/inc"]
     assert [pr.number for pr in updates if pr.listed(snapshot.viewer)] == [5, 7]
-    assert [pr.number for pr in updates if pr.in_pool(snapshot.viewer)] == [5]
+    assert [pr.number for pr in updates if pr.listed(snapshot.viewer) and not pr.assignees] == [5]
 
 
 async def test_review_threads():

@@ -490,6 +490,11 @@ def _activity(row: aiosqlite.Row) -> Activity:
     )
 
 
+# A PR's latest review, joined to it.
+_LATEST_REVIEW = (
+    "JOIN reviews ON reviews.id = (SELECT MAX(id) FROM reviews WHERE reviews.pr_id = prs.id)"
+)
+
 _UPSERT_PR = """
     INSERT INTO prs (repo, number, title, author, url, head_sha, assigned_to_me, gh_state,
                      updated_at, created_at, assignees, base, author_association,
@@ -693,8 +698,13 @@ class Store:
 
     async def set_pr_model(self, ref: PRRef, model: str | None) -> None:
         """The model for everything in the PR's conversation (None: Purr's choice)."""
+        await self._set_pr(ref, "model", model)
+
+    async def _set_pr(self, ref: PRRef, column: str, value: object) -> None:
+        """Set one of the PR's columns."""
         await self._db.execute(
-            "UPDATE prs SET model = ? WHERE repo = ? AND number = ?", (model, ref.repo, ref.number)
+            f"UPDATE prs SET {column} = ? WHERE repo = ? AND number = ?",
+            (value, ref.repo, ref.number),
         )
         await self._db.commit()
 
@@ -713,11 +723,7 @@ class Store:
 
     async def set_replies(self, ref: PRRef, replies: Iterable[Reply]) -> None:
         """What others said to you on the PR since your last word, as GitHub has it now."""
-        data = json.dumps([asdict(reply) for reply in replies])
-        await self._db.execute(
-            "UPDATE prs SET replies = ? WHERE repo = ? AND number = ?", (data, ref.repo, ref.number)
-        )
-        await self._db.commit()
+        await self._set_pr(ref, "replies", json.dumps([asdict(reply) for reply in replies]))
 
     async def set_verdict(
         self, ref: PRRef, verdict: Verdict | None, *, read_at: str | None = None
@@ -742,11 +748,7 @@ class Store:
         """You said the PR's replies need no answer: the ones Purr has seen so far."""
         pr = await self.get_pr(ref)
         if pr and pr.replies:
-            await self._db.execute(
-                "UPDATE prs SET replies_done_at = ? WHERE repo = ? AND number = ?",
-                (pr.replies[-1].at, ref.repo, ref.number),
-            )
-            await self._db.commit()
+            await self._set_pr(ref, "replies_done_at", pr.replies[-1].at)
 
     async def waits_on_you(self, ref: PRRef) -> bool:
         """Something on the PR waits for you: a proposal to decide, or replies to answer."""
@@ -854,16 +856,13 @@ class Store:
 
     # -- Repos -----------------------------------------------------------------
 
-    async def add_repo(self, name: str) -> Repo:
+    async def add_repo(self, name: str) -> None:
         """Start watching ``owner/name``. Adding a watched repo again is a no-op."""
         await self._db.execute(
             "INSERT INTO repos (name, added_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING",
             (name, _now()),
         )
         await self._db.commit()
-        repo = await self.get_repo(name)
-        assert repo is not None
-        return repo
 
     async def get_repo(self, name: str) -> Repo | None:
         row = await self._fetchone("SELECT * FROM repos WHERE name = ?", (name,))
@@ -1129,11 +1128,7 @@ class Store:
 
     async def mark_seen(self, pr: PRRef) -> None:
         """You looked at the PR: what happened until now isn't news anymore."""
-        await self._db.execute(
-            "UPDATE prs SET seen_at = ? WHERE repo = ? AND number = ?",
-            (_now_ms(), pr.repo, pr.number),
-        )
-        await self._db.commit()
+        await self._set_pr(pr, "seen_at", _now_ms())
 
     async def unseen(self) -> list[tuple[PRRef, str]]:
         """Open PRs where something you'd want to know happened since you last looked.
@@ -1194,11 +1189,14 @@ class Store:
         worktree_path: str | None = None,
         head_sha: str | None = None,
         plan: ReviewPlan | None = None,
+        session_id: str | None = None,
     ) -> Review:
+        """A review under way; ``session_id``: the Agent SDK session it's in, to resume it."""
         pr_id = await self._pr_id(ref)
         cursor = await self._db.execute(
-            "INSERT INTO reviews (pr_id, worktree_path, head_sha, status, started_at, plan)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO reviews"
+            " (pr_id, worktree_path, head_sha, status, started_at, plan, session_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 pr_id,
                 worktree_path,
@@ -1206,6 +1204,7 @@ class Store:
                 ReviewStatus.RUNNING,
                 _now(),
                 json.dumps(plan.to_dict()) if plan else None,
+                session_id,
             ),
         )
         await self._db.commit()
@@ -1217,28 +1216,21 @@ class Store:
             raise KeyError(f"unknown review {review_id}")
         return _review(row)
 
-    async def set_review_session(self, review_id: int, session_id: str) -> None:
-        """Remember the Agent SDK session so the review can be resumed later."""
-        await self._db.execute(
-            "UPDATE reviews SET session_id = ? WHERE id = ?", (session_id, review_id)
-        )
-        await self._db.commit()
-
     async def set_review_tools(self, review_id: int, version: str) -> None:
         """The version of Purr's tools the review's agent knows now."""
-        await self._db.execute("UPDATE reviews SET tools = ? WHERE id = ?", (version, review_id))
-        await self._db.commit()
+        await self._set_review(review_id, "tools", version)
 
     async def set_review_plan(self, review_id: int, plan: ReviewPlan) -> None:
         """What the lead planned for the review's latest round (a re-review replaces it)."""
-        await self._db.execute(
-            "UPDATE reviews SET plan = ? WHERE id = ?", (json.dumps(plan.to_dict()), review_id)
-        )
-        await self._db.commit()
+        await self._set_review(review_id, "plan", json.dumps(plan.to_dict()))
 
     async def set_review_followed(self, review_id: int, skill: str | None) -> None:
         """Which of the repo's own skills the review follows (None: Purr's own review)."""
-        await self._db.execute("UPDATE reviews SET skill = ? WHERE id = ?", (skill, review_id))
+        await self._set_review(review_id, "skill", skill)
+
+    async def _set_review(self, review_id: int, column: str, value: object) -> None:
+        """Set one of the review's columns."""
+        await self._db.execute(f"UPDATE reviews SET {column} = ? WHERE id = ?", (value, review_id))
         await self._db.commit()
 
     # -- Review skills ----------------------------------------------------------------
@@ -1268,7 +1260,7 @@ class Store:
         summary: str,
         findings: Iterable[Finding],
         head_sha: str | None = None,
-    ) -> Review:
+    ) -> None:
         """Record a review's result; ``head_sha`` is the commit it looked at, if it moved."""
         await self._db.execute(
             "UPDATE reviews SET status = ?, summary = ?, finished_at = ?,"
@@ -1282,15 +1274,13 @@ class Store:
             [(review_id, f.file, f.line, f.severity, f.text) for f in findings],
         )
         await self._db.commit()
-        return await self._get_review(review_id)
 
-    async def fail_review(self, review_id: int, *, error: str) -> Review:
+    async def fail_review(self, review_id: int, *, error: str) -> None:
         await self._db.execute(
             "UPDATE reviews SET status = ?, error = ?, finished_at = ? WHERE id = ?",
             (ReviewStatus.FAILED, error, _now(), review_id),
         )
         await self._db.commit()
-        return await self._get_review(review_id)
 
     async def latest_review(self, ref: PRRef) -> Review | None:
         row = await self._fetchone(
@@ -1331,34 +1321,29 @@ class Store:
         )
         return [_finding(row) for row in rows]
 
-    async def outcomes(self, repo: str | None = None) -> dict[PRRef, Outcome]:
-        """What each PR's latest review found, for PRs whose latest review finished."""
-        where = "AND prs.repo = ?" if repo else ""
+    async def outcomes(self, repo: str) -> dict[PRRef, Outcome]:
+        """What the repo's PRs' latest reviews found, for those whose latest review finished."""
         rows = await self._fetchall(
             f"""
             SELECT prs.repo, prs.number, findings.severity, COUNT(findings.id) AS n
-            FROM prs
-            JOIN reviews ON reviews.id =
-                (SELECT MAX(id) FROM reviews WHERE reviews.pr_id = prs.id)
+            FROM prs {_LATEST_REVIEW}
             LEFT JOIN findings ON findings.review_id = reviews.id
-            WHERE reviews.status = 'finished' {where}
+            WHERE prs.repo = ? AND reviews.status = 'finished'
             GROUP BY prs.id, findings.severity
             """,
-            (repo,) if repo else (),
+            (repo,),
         )
-        counts: dict[PRRef, list[dict]] = {}
-        for row in rows:
-            found = counts.setdefault(PRRef(row["repo"], row["number"]), [])
-            if row["severity"]:
-                found += [{"severity": row["severity"]}] * row["n"]
-        return {ref: Outcome.of(found) for ref, found in counts.items()}
+        counts: dict[PRRef, dict[str, int]] = {}
+        for row in rows:  # a PR with no findings: a row with no severity
+            counts.setdefault(PRRef(row["repo"], row["number"]), {})[row["severity"]] = row["n"]
+        severities = (Severity.ISSUE, Severity.SUGGESTION, Severity.NIT)  # as Outcome has them
+        return {ref: Outcome(*(n.get(s, 0) for s in severities)) for ref, n in counts.items()}
 
     async def failed(self, repo: str) -> set[PRRef]:
         """The repo's PRs whose latest review failed."""
         rows = await self._fetchall(
-            """
-            SELECT prs.repo, prs.number FROM prs
-            JOIN reviews ON reviews.id = (SELECT MAX(id) FROM reviews WHERE reviews.pr_id = prs.id)
+            f"""
+            SELECT prs.repo, prs.number FROM prs {_LATEST_REVIEW}
             WHERE prs.repo = ? AND reviews.status = ?
             """,
             (repo, ReviewStatus.FAILED),
@@ -1481,14 +1466,13 @@ class Store:
         await self._db.execute(sql, (json.dumps(payload), action_id, ActionStatus.PENDING))
         await self._db.commit()
 
-    async def pending_actions(self, ref: PRRef | None = None) -> list[PendingAction]:
-        """Actions still awaiting a decision, oldest first."""
-        sql = f"{self._ACTION_SELECT} WHERE pending_actions.status = ?"
-        params: tuple = (ActionStatus.PENDING,)
-        if ref:
-            sql += " AND prs.repo = ? AND prs.number = ?"
-            params += (ref.repo, ref.number)
-        rows = await self._fetchall(f"{sql} ORDER BY pending_actions.created_at", params)
+    async def pending_actions(self, ref: PRRef) -> list[PendingAction]:
+        """The PR's actions still awaiting a decision, oldest first."""
+        rows = await self._fetchall(
+            f"{self._ACTION_SELECT} WHERE pending_actions.status = ?"
+            " AND prs.repo = ? AND prs.number = ? ORDER BY pending_actions.created_at",
+            (ActionStatus.PENDING, ref.repo, ref.number),
+        )
         return [_action(row) for row in rows]
 
     async def transition_action(

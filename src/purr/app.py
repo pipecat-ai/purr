@@ -118,7 +118,6 @@ class Purr:
 
     async def start(self, *workers: BaseWorker) -> None:
         """Open the store and start the runner with Purr's workers plus ``workers``."""
-        self._config.data_dir.mkdir(parents=True, exist_ok=True)
         self._store = await Store.open(self._config.db_path)
         logger.info(f"Purr data in {self._config.data_dir}")
         self._runner = WorkerRunner(name="purr", handle_sigint=self._handle_sigint)

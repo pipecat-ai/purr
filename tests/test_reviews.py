@@ -267,7 +267,7 @@ async def test_one_review_at_a_time_per_pr(make):
         await s.client.request(StartReview(pr=REF))
     # What you write while it works goes to it, as in Claude Code; commands wait.
     sent = await s.client.request(SendMessage(pr=REF, text="why?"))
-    assert sent == MessageSent(while_working=True)
+    assert sent == MessageSent()
     with pytest.raises(Busy, match="still working"):
         await s.client.request(SendMessage(pr=REF, text="/compact"))
     s.agent.gate.set()
@@ -377,8 +377,7 @@ async def test_whats_new_after_a_restart_is_since_the_last_turn(make):
 
     async def seed(store, agent):
         await store.upsert_pr(make_pr())
-        review = await store.start_review(REF)
-        await store.set_review_session(review.id, "11111111-1111-1111-1111-111111111111")
+        review = await store.start_review(REF, session_id="11111111-1111-1111-1111-111111111111")
         await store.start_run(REF, kind="review", review_id=review.id, session_id=None)
         await store.finish_review(review.id, summary="ok", findings=[])
         await store.set_pr_state(REF, PRState.NEEDS_YOU)
@@ -466,8 +465,7 @@ async def test_follow_up_continues_the_session(make):
 async def test_interrupted_reviews_resume_on_startup(make):
     async def seed(store, agent):
         await store.upsert_pr(make_pr())
-        review = await store.start_review(REF)
-        await store.set_review_session(review.id, "11111111-1111-1111-1111-111111111111")
+        review = await store.start_review(REF, session_id="11111111-1111-1111-1111-111111111111")
         await store.set_review_tools(review.id, TOOLS_VERSION)
         await store.set_pr_state(REF, PRState.REVIEWING)
         agent.sessions.add("11111111-1111-1111-1111-111111111111")

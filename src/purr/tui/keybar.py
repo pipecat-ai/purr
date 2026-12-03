@@ -16,6 +16,8 @@ from textual.markup import escape
 from textual.screen import Screen
 from textual.widgets import Static
 
+from purr.tui.keyhelp import key_run
+
 _GAP = " │ "  # between keys
 
 
@@ -84,9 +86,7 @@ def _together(members: list, group) -> list[tuple[str, str]]:
     """Each key's ``(keys, what)``; a group's keys together, with its description."""
     if group is None or len(members) == 1:
         return [(keys, binding.description) for binding, keys in members]
-    keys = list(dict.fromkeys(display for _, display in members))
-    shown = f"{keys[0]}–{keys[-1]}" if len(keys) > 4 else " ".join(keys)
-    return [(shown, group.description)]
+    return [(key_run([display for _, display in members], " "), group.description)]
 
 
 def _pack(items: list[str], width: int) -> list[list[int]]:

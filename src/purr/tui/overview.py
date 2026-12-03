@@ -46,7 +46,7 @@ def short_age(timestamp: str | None) -> str:
     """'now', '5m', '3h', '4d', '3w', '5mo', '2y'."""
     if not timestamp:
         return ""
-    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    then = datetime.fromisoformat(timestamp)
     seconds = (datetime.now(UTC) - then).total_seconds()
     for unit, size in (("y", 365 * 86400), ("mo", 30 * 86400), ("w", 7 * 86400), ("d", 86400)):
         if seconds >= size:

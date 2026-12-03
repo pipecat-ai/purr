@@ -100,19 +100,18 @@ class GitWorker(BaseWorker):
         if action and action.kind == ActionKind.APPROVE:
             await self.cleanup(action.pr)
 
-    async def cleanup(self, ref: PRRef) -> bool:
-        """Remove the PR's worktree, unless a review is running in it; whether it went."""
+    async def cleanup(self, ref: PRRef) -> None:
+        """Remove the PR's worktree, unless a review is running in it."""
         pr = await self._store.get_pr(ref)
         if pr and pr.state == PRState.REVIEWING:
-            return False
+            return
         try:
             removed = await self._repos.remove_worktree(ref)
         except Exception as e:
             logger.warning(f"Couldn't remove {ref}'s worktree: {e}")
-            return False
+            return
         if removed:
             logger.info(f"Removed {ref}'s worktree")
-        return removed
 
     async def sweep(self) -> None:
         """Remove the worktrees of PRs that closed, or that you approved."""

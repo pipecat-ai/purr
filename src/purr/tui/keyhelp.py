@@ -38,17 +38,17 @@ _SECTIONS = {
 def key_groups(app: "App") -> list[tuple[str, list[tuple[str, str]]]]:
     """``(section, [(keys, what they do)])``, from where the focus is outwards."""
     groups: dict[str, dict[str, list[str]]] = {}
+    describe = getattr(app.screen, "describe_key", None)  # what some say depends
     for active in app.screen.active_bindings.values():
         node, binding = active.node, active.binding
         if not active.enabled or not binding.description or not _ours(node, binding):
             continue
         section = _SECTIONS.get(type(node).__name__, type(node).__name__)
-        describe = getattr(app.screen, "describe_key", None)  # what some say depends
         what = describe(binding) if describe else binding.description
         keys = groups.setdefault(section, {}).setdefault(what, [])
         keys.append(app.get_key_display(binding))
     return [
-        (section, [(_together(keys), what) for what, keys in rows.items()])
+        (section, [(key_run(keys, "  "), what) for what, keys in rows.items()])
         for section, rows in groups.items()
     ]
 
@@ -67,10 +67,10 @@ def _declares(cls: type, binding: Binding) -> bool:
     return any((b.action, b.description) == (binding.action, binding.description) for b in own)
 
 
-def _together(keys: list[str]) -> str:
-    """``tab``, ``pgdn ^v``, or ``1–9`` for a run of them."""
+def key_run(keys: list[str], gap: str) -> str:
+    """``tab``, ``pgdn ^v``, or ``1–9`` for a run of them (each once)."""
     keys = list(dict.fromkeys(keys))
-    return f"{keys[0]}–{keys[-1]}" if len(keys) > 4 else "  ".join(keys)
+    return f"{keys[0]}–{keys[-1]}" if len(keys) > 4 else gap.join(keys)
 
 
 class KeysScreen(ModalScreen[None]):

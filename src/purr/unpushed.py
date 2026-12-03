@@ -69,8 +69,7 @@ def _put_back(file: File, agents: Changed | None, prs: Changed | None) -> File:
     hunk where they were, or in one of their own between its hunks."""
     if agents is None or prs is None:
         return file
-    starts = [i for i, line in enumerate(file.lines) if line.kind == "@@"]
-    hunks = [list(file.lines[a:b]) for a, b in pairwise([*starts, len(file.lines)])]
+    hunks = _split(file)
     before: dict[int, list[list[Line]]] = {}  # hunks of their own, by the hunk they precede
     added_by_pr = prs.new_lines()
     for change in agents.hunks:
@@ -138,7 +137,11 @@ def only_unpushed(files: tuple[File, ...]) -> tuple[File, ...]:
 
 
 def _unpushed_hunks(file: File) -> File:
-    starts = [i for i, line in enumerate(file.lines) if line.kind == "@@"]
-    hunks = [file.lines[a:b] for a, b in pairwise([*starts, len(file.lines)])]
-    kept = (line for hunk in hunks if any(line.unpushed for line in hunk) for line in hunk)
+    kept = (line for hunk in _split(file) if any(line.unpushed for line in hunk) for line in hunk)
     return replace(file, lines=tuple(kept))
+
+
+def _split(file: File) -> list[list[Line]]:
+    """The file's lines, hunk by hunk (each from its ``@@`` line)."""
+    starts = [i for i, line in enumerate(file.lines) if line.kind == "@@"]
+    return [list(file.lines[a:b]) for a, b in pairwise([*starts, len(file.lines)])]

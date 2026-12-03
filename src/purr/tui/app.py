@@ -16,7 +16,7 @@ from textual.worker import NoActiveWorker, get_current_worker
 from purr.app import Purr
 from purr.checkout import github_repos
 from purr.config import SETTINGS_FILE, parse_settings, save_setting, settings_template
-from purr.jobs import PurrError
+from purr.jobs import PurrError, R, Request
 from purr.messages import (
     REVIEW_WORKER,
     ActionPending,
@@ -261,12 +261,8 @@ class PurrApp(App):
         question = f"You're in a checkout of [b]{target}[/b]. Watch it?"
         if not await self.push_screen_wait(ConfirmScreen(question)):
             return
-        try:
-            name = (await self.bus.request(WatchRepo(repo=target))).repo
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
-            return
-        await self.open_repo(name)
+        if watching := await self.try_request(WatchRepo(repo=target)):
+            await self.open_repo(watching.repo)
 
     async def action_instructions(self) -> None:
         """i: the settings menu: how reviews go (your review and code style, the agents'
@@ -315,10 +311,7 @@ class PurrApp(App):
         ]
 
     async def _choose_review_skill(self, repo: str) -> None:
-        try:
-            found = await self.bus.request(ListReviewSkills(repo=repo))
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        if (found := await self.try_request(ListReviewSkills(repo=repo))) is None:
             return
         if not found.skills:
             self.notify(
@@ -331,10 +324,7 @@ class PurrApp(App):
 
     def _set_review_skill(self, repo: str):
         async def answer(skill: str | None) -> None:
-            try:
-                await self.bus.request(ChooseReviewSkill(repo=repo, skill=skill))
-            except PurrError as e:
-                self.notify(str(e), severity="warning")
+            await self.try_request(ChooseReviewSkill(repo=repo, skill=skill))
 
         return answer
 
@@ -420,20 +410,30 @@ class PurrApp(App):
             return False
         return super().check_action(action, parameters)
 
-    async def open_repo(self, name: str, *, remember: bool = True) -> None:
+    async def try_request(self, request: Request[R]) -> R | None:
+        """What a job answers; None, and a warning saying why, if it couldn't be done."""
+        try:
+            return await self.bus.request(request)
+        except PurrError as e:
+            self.notify(str(e), severity="warning")
+            return None
+
+    def running_reviews(self) -> set[PRRef]:
+        """The PRs an agent is at work on."""
+        return getattr(self.purr.runner.get_worker(REVIEW_WORKER), "running", set())
+
+    async def open_repo(self, name: str) -> None:
         if self.location == name:
             return
-        if remember:
-            self._previous = self.location
+        self._previous = self.location
         self.location = name
         await self.main.show_repo(name)
         self.main.set_alert(self._alert_text())
 
-    async def go_home(self, *, remember: bool = True) -> None:
+    async def go_home(self) -> None:
         if self.location is None:
             return
-        if remember:
-            self._previous = self.location
+        self._previous = self.location
         self.location = None
         await self.main.show_home()
         self.main.set_alert(self._alert_text())
@@ -466,8 +466,7 @@ class PurrApp(App):
             self._alerts_changed()
 
     def _alert(self, pr: str, text: str) -> None:
-        shown = self.main.repo.session.pr if self.main.is_mounted else None
-        if self.location and shown and str(shown.ref) == pr:
+        if self.location and self.main.is_mounted and self.main.repo.session.shows(pr):
             self.run_worker(self.bus.request(MarkSeen(pr=PRRef.parse(pr))), group="seen")
             return  # you're looking at it
         self.alerts.pop(pr, None)
@@ -562,7 +561,7 @@ class PurrApp(App):
             session.append(event.pr, event.message)
             return
         state.background = int(event.message.get("running") or 0)
-        if session.pr and str(session.pr.ref) == event.pr:
+        if session.shows(event.pr):
             session.query_one(Working).set_background(state.background)
 
     def _review_started(self, event: ReviewStarted) -> None:
@@ -627,7 +626,7 @@ class PurrApp(App):
         (all of it for a new review, else what the header and decision box say)."""
         self.main.repo.working_changed()
         session = self.main.repo.session
-        if not session.pr or str(session.pr.ref) != pr:
+        if not session.pr or not session.shows(pr):
             return
         update = session.show(session.pr) if new else session.refresh_status()
         self.run_worker(update, group="session-status")
@@ -689,7 +688,7 @@ class PurrApp(App):
             return
         if self._modal_open():
             return
-        running = len(getattr(self.purr.runner.get_worker(REVIEW_WORKER), "running", ()))
+        running = len(self.running_reviews())
         detail = (
             f"{running} review{'s are' if running != 1 else ' is'} running; "
             "they pick up where they left off next time."

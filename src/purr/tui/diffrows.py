@@ -13,7 +13,7 @@ from rich.text import Text
 from purr.diff import File, Gap, Line, gaps, mover
 from purr.models import DraftComment, PRComment
 from purr.tui.boxes import BOX_WIDTH, comment_box
-from purr.tui.code import code, colored_source, highlighted
+from purr.tui.code import TAB, code, colored_source, highlighted
 from purr.tui.overview import VERDICTS, ago
 from purr.tui.theme import Palette, palette
 
@@ -93,8 +93,8 @@ class _Around(NamedTuple):
     """A file's gaps, as shown: those opened (by where they are), and the file as it is in
     the PR, once read (None until then)."""
 
-    opened: frozenset[int] = frozenset()
-    source: str | None = None
+    opened: frozenset[int]
+    source: str | None
 
 
 def said(
@@ -254,7 +254,7 @@ def _gap_text(gap: Gap, header: Line | None, opened: bool, size: int | None) -> 
         more = "" if header else "more "
         text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''}").append(" (tab)", "dim")
     if header:
-        text.append("  ").append(header.text.expandtabs(4), LINE_STYLES["@@"])
+        text.append("  ").append(header.text.expandtabs(TAB), LINE_STYLES["@@"])
     return text
 
 
@@ -276,7 +276,7 @@ def _numbered(line: Line, words: Text | None = None) -> Text:
     gutter.append("▌ " if line.unpushed else "  ", palette().unpushed_bar)
     style = LINE_STYLES.get(line.kind, "")
     if line.kind not in ("+", "-", " "):
-        return gutter.append(line.text.expandtabs(4), style)
+        return gutter.append(line.text.expandtabs(TAB), style)
     # The code bright, as a list's titles are: what's read here (the theme's own text
     # color reads dimmed on the green and red). What its language marks, colored.
     words = words.copy() if words is not None else Text(code(line))

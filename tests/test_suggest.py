@@ -91,8 +91,7 @@ async def test_the_worker_suggests_from_the_session(setup):
     await store.upsert_pr(PR_)
     assert await suggest(client) == ""  # no review, nothing to go on
 
-    review = await store.start_review(REF, worktree_path="/tmp/wt")
-    await store.set_review_session(review.id, "s1")
+    await store.start_review(REF, worktree_path="/tmp/wt", session_id="s1")
     assert await suggest(client) == ""  # nothing said in it yet
     assert suggester.notes == []
 
@@ -108,8 +107,7 @@ async def test_the_worker_suggests_from_the_session(setup):
 async def test_no_suggester_no_suggestions(setup):
     store, agent, suggester, client, worker = setup
     await store.upsert_pr(PR_)
-    review = await store.start_review(REF, worktree_path="/tmp/wt")
-    await store.set_review_session(review.id, "s1")
+    await store.start_review(REF, worktree_path="/tmp/wt", session_id="s1")
     agent.entries["s1"] = CONVERSATION
     worker._suggester = None  # suggestion_model = ""
     assert await suggest(client) == ""

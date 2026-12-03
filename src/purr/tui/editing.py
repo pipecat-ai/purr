@@ -70,28 +70,14 @@ class EmacsArea(TextArea):
     def move_cursor(self, location: Location, select: bool = False, **kwargs) -> None:
         super().move_cursor(location, select=select or self._marking, **kwargs)
 
-    # Textual's moves, which go to the selection's edge rather than past it unless they
-    # select: with the mark set, they do.
+    # Textual's left and right, which go to the selection's edge rather than past it
+    # unless they select: with the mark set, they do. (Its other moves go through
+    # move_cursor.)
     def action_cursor_left(self, select: bool = False) -> None:
         super().action_cursor_left(select or self._marking)
 
     def action_cursor_right(self, select: bool = False) -> None:
         super().action_cursor_right(select or self._marking)
-
-    def action_cursor_up(self, select: bool = False) -> None:
-        super().action_cursor_up(select or self._marking)
-
-    def action_cursor_down(self, select: bool = False) -> None:
-        super().action_cursor_down(select or self._marking)
-
-    def action_cursor_word_left(self, select: bool = False) -> None:
-        super().action_cursor_word_left(select or self._marking)
-
-    def action_cursor_word_right(self, select: bool = False) -> None:
-        super().action_cursor_word_right(select or self._marking)
-
-    def action_cursor_line_end(self, select: bool = False) -> None:
-        super().action_cursor_line_end(select or self._marking)
 
     # -- Moving and killing, as in Emacs ------------------------------------------------
 
@@ -118,12 +104,8 @@ class EmacsArea(TextArea):
 
     def action_kill_word_left(self) -> None:
         """A word back; with something selected (the mark set), that (Emacs's ctrl+w)."""
-        start, end = sorted(self.selection)
-        if start != end:
-            self._killed = self.get_text_range(start, end)
-            self.delete(start, end)
-            return
-        self._kill(self.get_cursor_word_left_location())
+        selected = not self.selection.is_empty
+        self._kill(self.selection.start if selected else self.get_cursor_word_left_location())
 
     def action_kill_word_right(self) -> None:
         self._kill(self.get_cursor_word_right_location())

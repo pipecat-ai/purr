@@ -307,10 +307,7 @@ class GitRepos:
 
     async def _put_on(self, path: Path) -> str | None:
         """The PR's head Purr last put the worktree on (None in one from before it kept it)."""
-        try:
-            return (await self._git(path, "rev-parse", "--verify", "--quiet", _PUT_ON)).strip()
-        except GitError:
-            return None
+        return await self._resolve(path, _PUT_ON)
 
     async def _unfinished(self, path: Path) -> tuple[str, ...] | None:
         """What git left halfway in a worktree (stopped on a conflict, or cut short), as
@@ -408,11 +405,14 @@ class GitRepos:
                 await self._git(clone, "worktree", "prune")
 
     async def _has_ref(self, clone: Path, ref: str) -> bool:
+        return await self._resolve(clone, ref) is not None
+
+    async def _resolve(self, cwd: Path, ref: str) -> str | None:
+        """The commit ``ref`` names; None if there's no such ref."""
         try:
-            await self._git(clone, "rev-parse", "--verify", "--quiet", ref)
+            return (await self._git(cwd, "rev-parse", "--verify", "--quiet", ref)).strip()
         except GitError:
-            return False
-        return True
+            return None
 
     async def _clone(self, repo: str) -> Path:
         """The repo's clone, made if needed. Call with the repo's lock held."""
@@ -874,7 +874,7 @@ class GitRepos:
         try:
             merges = await self._git(clone, "rev-list", "--merges", f"{pr.head_sha}..{local.head}")
             if not local.commits or merges.strip() or not await self._has_ref(clone, base):
-                base = await self._fetch_base(pr.repo, pr.base or "")
+                base = await self._fetch_base(pr.repo, pr.base)
             return await self._git(clone, *_DIFF, f"{base}...{local.head}")
         except GitError:
             return None
@@ -973,10 +973,7 @@ class GitRepos:
         if not (clone / "HEAD").exists():
             return None
         try:
-            head = await self._git(
-                clone, "rev-parse", "--verify", "--quiet", f"{PR_REFS}/{pr.number}"
-            )
-            if head.strip() != pr.head_sha:
+            if await self._resolve(clone, f"{PR_REFS}/{pr.number}") != pr.head_sha:
                 return None
             return await self._git(clone, *_DIFF, self._range(pr), env=_NO_LAZY_FETCH)
         except GitError:

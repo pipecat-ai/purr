@@ -609,9 +609,7 @@ class GitHubWorker(BaseWorker):
         waits again: trying again pushes only if the branch isn't there yet."""
         new, repo = action.payload, action.pr.repo
         try:
-            if self._repos is None:
-                raise GitError("Purr can't push from here")
-            await self._repos.push_branch(repo, new["commit"], new["branch"])
+            await self._clones().push_branch(repo, new["commit"], new["branch"])
             number, url = await self._writer.open_pr(
                 repo, head=new["branch"], base=new["base"], title=new["title"], body=new["body"]
             )
@@ -658,14 +656,18 @@ class GitHubWorker(BaseWorker):
         await self._store.set_action_payload(action.id, {"commented": True})
         await self._store.remove_comments(comment.id for comment in posted)
 
+    def _clones(self) -> GitRepos:
+        """Where Purr pushes from (a GitError if it can't push here)."""
+        if self._repos is None:
+            raise GitError("Purr can't push from here")
+        return self._repos
+
     async def _push(self, action: PendingAction) -> Posted:
         """Push the commits an approved proposal names to the PR's branch, as you: only if
         it's still at the head they were made on, so nobody's work is overwritten."""
         push = action.payload
         try:
-            if self._repos is None:
-                raise GitError("Purr can't push from here")
-            await self._repos.push(
+            await self._clones().push(
                 action.pr,
                 push["commit"],
                 repo=push["repo"],

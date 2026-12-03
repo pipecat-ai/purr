@@ -10,7 +10,7 @@ from the TUI, or in Claude Code itself (``claude --resume``).
 import asyncio
 import json
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -151,13 +151,23 @@ NEWS_MAX, NEWS_CHARS = 20, 1500
 def news_note(said: Sequence[Remark]) -> str:
     """For the agent, ahead of your message (or while it works): what was said on GitHub
     since it last looked, the latest ``NEWS_MAX`` of it."""
-    who = ", ".join(dict.fromkeys(remark.author for remark in said))
+    who = ", ".join(authors(said))
     lines = "\n".join(_remark(remark) for remark in said[-NEWS_MAX:])
     return (
         f"<purr-note>New on GitHub since you last looked (from {who}):\n{lines}\nTake it "
         "into account where it matters to the review; it needs no answer unless the user "
         "asks.</purr-note>\n\n"
     )
+
+
+def authors(said: Iterable[Remark]) -> list[str]:
+    """Who said these, each once, first to speak first."""
+    return list(dict.fromkeys(remark.author for remark in said))
+
+
+def _escaped(text: str) -> str:
+    """Text for a note: it can't end the note early."""
+    return text.replace("purr-note>", "purr-note]")
 
 
 def _remark(remark: Remark) -> str:
@@ -167,7 +177,7 @@ def _remark(remark: Remark) -> str:
     if remark.review:
         where = f"in a review ({remark.review.lower().replace('_', ' ')})"
     body = remark.body[:NEWS_CHARS] + ("…" if len(remark.body) > NEWS_CHARS else "")
-    body = body.replace("purr-note>", "purr-note]")  # can't end the note early
+    body = _escaped(body)
     return f"- {who}, {where} ({remark.at}): {body}"
 
 
@@ -176,7 +186,7 @@ def _said(replies: Sequence[Reply]) -> str:
 
     def said(reply: Reply) -> str:
         where = f"on {reply.where}" if reply.where else "on the PR"
-        body = reply.body.replace("purr-note>", "purr-note]")  # can't end the note early
+        body = _escaped(reply.body)
         return f"- {reply.author}, {where} ({reply.at}): {body}"
 
     return "\n".join(said(reply) for reply in replies)
@@ -195,7 +205,7 @@ def replies_note(replies: Sequence[Reply]) -> str:
 
 def quote_note(quote: Quote) -> str:
     """For the agent, ahead of your message: the lines of the diff you're asking about."""
-    text = quote.text.replace("purr-note>", "purr-note]")  # can't end the note early
+    text = _escaped(quote.text)
     return (
         f"<purr-note>The user is asking about {quote.path}, {quote.lines()}, which read in "
         f"the PR's diff:\n```diff\n{text}\n```</purr-note>\n\n"
@@ -254,7 +264,7 @@ def base_note(compared: BaseCompared) -> str:
         "done in another PR, is the first thing to say in the review; a conflict is worth "
         "saying too. If there's nothing like that, don't mention it."
     )
-    text = "\n".join(lines).replace("purr-note>", "purr-note]")  # can't end the note early
+    text = _escaped("\n".join(lines))
     return f"<purr-note>{text}</purr-note>\n\n"
 
 
@@ -268,29 +278,6 @@ _NOTE = re.compile(r"\A(?:\s*<purr-note>.*?</purr-note>)+\s*", re.DOTALL)
 _SET_ASIDE = re.compile(r"<purr-note>The user wrote instead of approving.*?</purr-note>", re.DOTALL)
 _NEWS = re.compile(r"<purr-note>New on GitHub since you last looked \(from (.*?)\):")
 _BASE = re.compile(r"<purr-note>(Compared with .*)")
-
-
-def base_in(message: str) -> list[dict]:
-    """The transcript's entry for a review's comparison with its base (its note's first
-    line), if the message has one."""
-    notes = _NOTE.match(message)
-    compared = _BASE.search(notes.group(0)) if notes else None
-    return [{"kind": "base", "text": compared.group(1)}] if compared else []
-
-
-def news_in(message: str) -> list[dict]:
-    """The transcript's entry for what's new on GitHub that a message passed on (its note
-    says who from), if it did."""
-    notes = _NOTE.match(message)
-    news = _NEWS.search(notes.group(0)) if notes else None
-    return [{"kind": "news", "text": news.group(1)}] if news else []
-
-
-def set_aside_in(message: str) -> list[str]:
-    """The proposals a message of yours set aside, from its note to the agent."""
-    notes = _NOTE.match(message)
-    aside = _SET_ASIDE.search(notes.group(0)) if notes else None
-    return re.findall(r"“(.+?)”", aside.group(0)) if aside else []
 
 
 def tools_note() -> str:
@@ -692,12 +679,23 @@ def history_entries(
 
 
 def _as_entries(message: str) -> list[dict]:
-    """A message to the agent as entries: what Purr's notes say, then what you typed
-    (if anything: what's new on GitHub goes alone, while it works)."""
-    set_aside = [{"kind": "set_aside", "text": text} for text in set_aside_in(message)]
-    typed = _as_typed(message)
-    user = [{"kind": "user", "text": typed}] if typed else []
-    return [*set_aside, *base_in(message), *news_in(message), *user]
+    """A message to the agent as entries: what Purr's notes say (the proposals your
+    message set aside, the review's comparison with its base, who said something new on
+    GitHub), then what you typed (if anything: what's new on GitHub goes alone, while it
+    works)."""
+    notes = _NOTE.match(message)
+    head = notes.group(0) if notes else ""
+    entries = []
+    if aside := _SET_ASIDE.search(head):
+        texts = re.findall(r"“(.+?)”", aside.group(0))
+        entries += [{"kind": "set_aside", "text": text} for text in texts]
+    if compared := _BASE.search(head):
+        entries.append({"kind": "base", "text": compared.group(1)})
+    if news := _NEWS.search(head):
+        entries.append({"kind": "news", "text": news.group(1)})
+    if typed := _as_typed(message[len(head) :]):
+        entries.append({"kind": "user", "text": typed})
+    return entries
 
 
 def _history_entries(item: Any) -> list[dict]:
@@ -754,9 +752,8 @@ _COMMAND = re.compile(
 
 
 def _as_typed(text: str) -> str:
-    """A message as it was typed, rather than as the session stores it: a slash command
-    as typed, and without Purr's notes to the agent."""
-    text = _NOTE.sub("", text)
+    """A message (after Purr's notes) as it was typed, rather than as the session stores
+    it: a slash command as typed."""
     if match := _COMMAND.match(text):
         return " ".join(part.strip() for part in match.groups() if part and part.strip())
     return text

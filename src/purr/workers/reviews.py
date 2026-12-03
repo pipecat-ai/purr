@@ -73,6 +73,7 @@ from purr.review.agent import (
     Refused,
     ReviewAgent,
     ReviewCallbacks,
+    authors,
     base_note,
     base_summary,
     describe_background,
@@ -97,6 +98,8 @@ STOPPED = "Stopped by you"  # a first review you stopped: its error
 STOP_AHEAD = 180  # seconds a stop before a run waits for it: the lead's planning, at most
 # The runs that start from the PR against its base, as it is now (see _compared).
 _COMPARED = ("review", "rereview")
+_OWN = ("review", "resume")  # a review's own runs; the others follow it up
+_WAITED_ON = ("pushed", "message")  # you wait on these: they don't queue behind reviews
 
 
 def _repo(repo: str) -> str:
@@ -119,8 +122,8 @@ def rereviewable(pr: PR | None, review: Review | None) -> bool:
 
 
 def _follows_skill(kind: str, plan: ReviewPlan) -> bool:
-    """Whether a run follows the repo's review skill: not a quick re-review."""
-    return not (kind == "rereview" and plan.depth == Depth.QUICK)
+    """Whether a run follows the repo's review skill: not a quick review or re-review."""
+    return not (kind in _COMPARED and plan.depth == Depth.QUICK)
 
 
 def _metrics(result: AgentResult) -> dict:
@@ -141,12 +144,10 @@ class _Run:
 
     pr: PR  # as it was before the run
     review: Review
-    kind: str  # what it's recorded as: review, resume, rereview or message
+    kind: str  # what it's recorded as: review, resume, rereview, pushed or message
     plan: ReviewPlan
     prompt: str
     resume: bool
-    followup: bool  # after the review (a re-review, your message): if it fails, the review stands
-    queued: bool  # waits for one of the max_reviews slots (your messages don't)
     skill: str | None  # the repo skill it follows
     id: int = 0  # the store's, once it's recorded
     plugin: Path | None = None  # the repo's skills and agents, if they loaded
@@ -163,6 +164,16 @@ class _Run:
     @property
     def ref(self) -> PRRef:
         return self.pr.ref
+
+    @property
+    def followup(self) -> bool:
+        """After the review (a re-review, your message): if it fails, the review stands."""
+        return self.kind not in _OWN
+
+    @property
+    def queued(self) -> bool:
+        """It waits for one of the max_reviews slots (what you wait on doesn't)."""
+        return self.kind not in _WAITED_ON
 
 
 @dataclass
@@ -217,7 +228,7 @@ class ReviewWorker(BaseWorker):
         store: Where reviews, findings and actions are recorded.
         repos: Clones and worktrees.
         agent: Runs the agent sessions.
-        github: Reads a PR's review threads for the agent (none: no threads).
+        github: Reads what's said on a PR, and where its branch is, for the agent.
         quick_model: Model for quick reviews and re-reviews (none: the agent's
             own); your messages in the PR's session always use the agent's own.
         permission_wait: Seconds an agent waits for a permission answer (and a
@@ -232,7 +243,7 @@ class ReviewWorker(BaseWorker):
         store: Store,
         repos: GitRepos,
         agent: ReviewAgent,
-        github: GitHub | None = None,
+        github: GitHub,
         permission_wait: float = 300,
         max_reviews: int = 3,
         quick_model: str | None = None,
@@ -301,7 +312,7 @@ class ReviewWorker(BaseWorker):
                 continue
             if pr.ref not in self._runs:
                 logger.info(f"Resuming the review of {pr.ref}")
-                self._launch(pr, review, prompt=RESUME_PROMPT, resume=True, kind="resume")
+                self._launch(pr, review, kind="resume", prompt=RESUME_PROMPT)
 
     def _stopped_ahead(self, ref: PRRef) -> bool:
         """Whether you stopped the PR's run before it started (see :meth:`stop_agent`)."""
@@ -321,20 +332,13 @@ class ReviewWorker(BaseWorker):
                 return False
             if plan:
                 await self._store.set_review_plan(review.id, plan)
-            plan = plan or review.plan or ReviewPlan()
-            skill = review.skill if plan.depth == Depth.FULL else None
+                review.plan = plan
+            plan = review.plan or ReviewPlan()
+            skill = review.skill if _follows_skill("rereview", plan) else None
             prompt = rereview_prompt(review.head_sha, pr.head_sha, skill)
             if news := await self._news(pr):
                 prompt = news_note(news) + prompt
-            self._launch(
-                pr,
-                review,
-                prompt=prompt,
-                resume=True,
-                followup=True,
-                kind="rereview",
-                plan=plan,
-            )
+            self._launch(pr, review, kind="rereview", prompt=prompt)
         await self._progress(ref, "Re-reviewing new commits")
         return True
 
@@ -354,9 +358,7 @@ class ReviewWorker(BaseWorker):
             if run := self._runs.get(ref):  # at work already: it takes it up at its next step
                 run.inbox.put_nowait(prompt)
                 return
-            self._launch(
-                pr, review, prompt=prompt, resume=True, followup=True, queued=False, kind="pushed"
-            )
+            self._launch(pr, review, kind="pushed", prompt=prompt)
         await self._progress(ref, "Checking what the push resolved")
 
     async def _found_issues(self, review: Review | None) -> bool:
@@ -416,8 +418,7 @@ class ReviewWorker(BaseWorker):
 
     @handles(SetModel)
     async def set_model(self, request: SetModel) -> Done:
-        model = request.model.strip() if request.model else None
-        await self._store.set_pr_model(request.pr, model or None)
+        await self._store.set_pr_model(request.pr, (request.model or "").strip() or None)
         return Done()
 
     @handles(ListRepoSkills)
@@ -461,7 +462,7 @@ class ReviewWorker(BaseWorker):
             superseded = await self._dismiss_pending(ref)
             review = await self._new_conversation(pr, plan)
             # The prompt depends on the repo's review skill, which may need asking.
-            self._launch(pr, review, prompt="", resume=False, kind="review", superseded=superseded)
+            self._launch(pr, review, kind="review", superseded=superseded)
         await self.send_bus_message(
             ReviewStarted(source=self.name, pr=str(ref), plan=plan.to_dict())
         )
@@ -475,10 +476,8 @@ class ReviewWorker(BaseWorker):
             worktree_path=str(self._repos.worktree_path(pr.ref)),
             head_sha=pr.head_sha,
             plan=plan,
+            session_id=str(uuid.uuid4()),
         )
-        await self._store.set_review_session(review.id, str(uuid.uuid4()))
-        review = await self._store.latest_review(pr.ref)
-        assert review is not None
         await self._store.set_pr_state(pr.ref, PRState.REVIEWING)
         return review
 
@@ -514,7 +513,7 @@ class ReviewWorker(BaseWorker):
         if run.id:  # recorded
             entry = {"kind": "prompt", "text": text}
             await self._store.add_message(run.id, run.ref, entry, author="you")
-        return MessageSent(while_working=True)
+        return MessageSent()
 
     async def _write_new_turn(self, ref: PRRef, text: str, *, command: bool) -> MessageSent:
         """A new turn in the PR's session, with what you wrote. Unless it's a command, it sets
@@ -533,13 +532,10 @@ class ReviewWorker(BaseWorker):
                 text = dropped_note(dropped) + text
             if news := await self._news(pr):
                 text = news_note(news) + text
-                sent.news = list(dict.fromkeys(remark.author for remark in news))
+                sent.news = authors(news)
             if pr.replies:  # so it can help you answer them
                 text = replies_note(pr.replies) + text
-        # You're waiting on this one: it doesn't queue behind reviews.
-        self._launch(
-            pr, review, prompt=text, resume=True, followup=True, queued=False, kind="message"
-        )
+        self._launch(pr, review, kind="message", prompt=text)
         return sent
 
     async def _send_after(self, ref: PRRef, text: str) -> None:
@@ -562,32 +558,26 @@ class ReviewWorker(BaseWorker):
         pr: PR,
         review: Review,
         *,
-        prompt: str,
-        resume: bool,
-        followup: bool = False,
-        queued: bool = True,
         kind: str,
-        plan: ReviewPlan | None = None,
+        prompt: str = "",
         superseded: list[PendingAction] = (),
     ):
-        """Run the agent on ``pr`` in the background, following ``plan`` (default: the review's).
+        """Run the agent on ``pr`` in the background, following its review's plan.
 
-        ``kind`` (review, resume, rereview or message) is what the run is
-        recorded as, with every message in it (see Store.start_run). A new
-        review (``review``) makes its own prompt.
+        ``kind`` (review, resume, rereview, pushed or message) is what the run is
+        recorded as, with every message in it (see Store.start_run), and how it runs (see
+        _Run). All but a new review resume the review's session; a new review makes its
+        own prompt.
         """
-        plan = plan or review.plan or ReviewPlan()
-        skill = review.skill if _follows_skill(kind, plan) else None
+        plan = review.plan or ReviewPlan()
         run = _Run(
             pr=pr,
             review=review,
             kind=kind,
             plan=plan,
             prompt=prompt,
-            resume=resume,
-            followup=followup,
-            queued=queued,
-            skill=skill,
+            resume=kind != "review",
+            skill=review.skill if _follows_skill(kind, plan) else None,
             superseded=list(superseded),
         )
         run.task = self.create_task(self._run(run), f"{self}::review::{pr.ref}")
@@ -725,9 +715,8 @@ class ReviewWorker(BaseWorker):
         run.plugin = await self._repo_plugin(run.ref.repo)
         if run.kind != "review":
             return
-        # Only full reviews follow the repo's review process.
-        full = run.plan.depth == Depth.FULL
-        run.skill = await self._choose_skill(run.ref, run.plugin) if full else None
+        follows = _follows_skill(run.kind, run.plan)
+        run.skill = await self._choose_skill(run.ref, run.plugin) if follows else None
         await self._store.set_review_followed(run.review.id, run.skill)
         run.prompt = review_prompt(run.pr, run.skill)
 
@@ -738,8 +727,8 @@ class ReviewWorker(BaseWorker):
         await self._progress(ref, "Checking out the PR")
         worktree = await self._repos.checkout(ref, run.pr.head_sha)
         assert session_id
-        exists = partial(self._agent.session_exists, session_id, worktree)  # reads files
-        if run.resume and not await asyncio.to_thread(exists):
+        exists = self._agent.session_exists  # reads files
+        if run.resume and not await asyncio.to_thread(exists, session_id, worktree):
             # It never really started: begin again, under the same session ID.
             run.resume = False
             run.prompt = review_prompt(run.pr, run.skill)
@@ -981,9 +970,9 @@ class ReviewWorker(BaseWorker):
                 "changes. Propose a comment instead."
             )
         if kind == ActionKind.PUSH:
-            description, payload = await self._push_proposal(ref)
+            description, payload = await self._push_proposal(ref, pr)
         elif kind == ActionKind.NEW_PR:
-            description, payload = await self._new_pr_proposal(ref, payload)
+            description, payload = await self._new_pr_proposal(ref, pr, payload)
         await self._dismiss_pending(ref)  # a new recommendation replaces the old one
         action = await self._store.add_pending_action(
             ref, kind=kind, description=description, payload=payload
@@ -995,10 +984,9 @@ class ReviewWorker(BaseWorker):
         )
         return action.id
 
-    async def _push_proposal(self, ref: PRRef) -> tuple[str, dict]:
+    async def _push_proposal(self, ref: PRRef, pr: PR | None) -> tuple[str, dict]:
         """What pushing the commits made in the PR's worktree would do: which, to which
         branch, on top of the head Purr knows. Raises Refused, saying why, if it can't be."""
-        pr = await self._store.get_pr(ref)
         head = await self._pr_head(ref)
         if pr is None or head.sha != pr.head_sha:
             raise Refused(
@@ -1007,7 +995,7 @@ class ReviewWorker(BaseWorker):
                 "on top of them."
             )
         try:
-            unpushed = await self._repos.unpushed(ref, pr.head_sha, pr.base or "")
+            unpushed = await self._repos.unpushed(ref, pr.head_sha, pr.base)
         except GitError as e:
             raise Refused(str(e)) from e
         if not (commits := unpushed.commits):
@@ -1030,14 +1018,13 @@ class ReviewWorker(BaseWorker):
         replaced = f"{n} commit{'s' if n != 1 else ''}"
         return f"Force-push {what} to {where}, replacing its {replaced}", payload
 
-    async def _new_pr_proposal(self, ref: PRRef, asked: dict) -> tuple[str, dict]:
+    async def _new_pr_proposal(self, ref: PRRef, pr: PR | None, asked: dict) -> tuple[str, dict]:
         """What opening a new PR with the agent's commit would do: which commits, on which
         new branch, into which base (this PR's, unless it said). Raises Refused, saying
         why, if it can't be."""
         commit, branch, title = (str(asked.get(key) or "").strip() for key in _NEW_PR_NEEDS)
         if not (commit and branch and title):
             raise Refused("Say the PR's `commit`, a new `branch` name and its `title`.")
-        pr = await self._store.get_pr(ref)
         if not (base := str(asked.get("base") or (pr.base if pr else "")).strip()):
             raise Refused("Say the branch it merges into (`base`).")
         try:
@@ -1056,8 +1043,6 @@ class ReviewWorker(BaseWorker):
 
     async def _pr_head(self, ref: PRRef) -> PRHead:
         """Where the PR's commits live, if you can push there. Raises Refused if not."""
-        if self._github is None:
-            raise Refused("Purr can't read the PR's branch from GitHub here.")
         try:
             head = await self._github.pr_head(ref)
         except GitHubError as e:
@@ -1082,7 +1067,8 @@ class ReviewWorker(BaseWorker):
         # the session refuses everything, so Purr answers first.
         description = describe_tool_use(tool, tool_input)
         request_id = uuid.uuid4().hex
-        self._asks[request_id] = ask = _Ask(run.ref, rule=", ".join(rules) or None)
+        rule = ", ".join(rules)
+        self._asks[request_id] = ask = _Ask(run.ref, rule=rule or None)
         await self._store.set_pr_state(run.ref, PRState.NEEDS_YOU)
         asked = {"tool": tool, "input": tool_input, "description": description, "reason": reason}
         await self._store.add_message(
@@ -1096,7 +1082,7 @@ class ReviewWorker(BaseWorker):
                 tool=tool,
                 description=description,
                 reason=reason,
-                rule=", ".join(rules),
+                rule=rule,
             )
         )
         await self.send_bus_message(PRListUpdated(source=self.name))
@@ -1144,8 +1130,6 @@ class ReviewWorker(BaseWorker):
         comments on it, reviews' text, and its review threads. From now on, only what's
         said after is news to it."""
         self._seen[ref] = datetime.now(UTC)
-        if not self._github:
-            return {"comments": [], "threads": []}
         try:
             details, threads = await asyncio.gather(
                 self._github.pr_details([ref]), self._github.review_threads(ref)
@@ -1172,7 +1156,7 @@ class ReviewWorker(BaseWorker):
         note = news_note(news)
         run.news[note] = before
         run.inbox.put_nowait(note)
-        who = ", ".join(dict.fromkeys(remark.author for remark in news))
+        who = ", ".join(authors(news))
         entry = {"kind": "news", "text": who}
         await self.send_bus_message(SessionMessage(source=self.name, pr=str(ref), message=entry))
 

@@ -312,8 +312,7 @@ class ThemeScreen(ModalScreen[str | None]):
         from textual.theme import BUILTIN_THEMES
 
         row = Text(f"{'✓' if name == self._current else ' '} {name}")
-        theme = BUILTIN_THEMES.get(name)
-        row.append(f"  {'dark' if theme is None or theme.dark else 'light'}", style="dim")
+        row.append(f"  {'dark' if BUILTIN_THEMES[name].dark else 'light'}", style="dim")
         return row
 
     def on_mount(self) -> None:

@@ -132,7 +132,7 @@ def _from_theme(theme: str, variables: dict[str, str], *, dark: bool) -> Palette
 
 
 def _rgb(color: str) -> tuple[int, int, int]:
-    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+    return Color.parse(color).rgb
 
 
 # Solarized's terminal palette: the eight colors, then the bright eight.
