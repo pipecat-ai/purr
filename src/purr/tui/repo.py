@@ -644,7 +644,7 @@ class RepoView(PRKeys):
         """The PR's diff, fetched if it isn't yet, in the pane opened for it: unless it's
         closed by then, or shows another PR's. If it can't be had, the pane closes."""
         error = await self._fetch_diff(pr) if self.purr_app.details.diff(pr) is None else None
-        if not (self.diff_shown and self.diff.pr and self.diff.pr.ref == pr.ref):
+        if not (pane := self._showing(pr)):
             return
         if (diff := self.purr_app.details.diff(pr)) is None:
             self.close_diff()
@@ -652,7 +652,15 @@ class RepoView(PRKeys):
             message = f"Couldn't get the diff{why}. D opens it in your pager."
             self.notify(message, severity="warning")
             return
-        await self.diff.show(pr, diff)
+        await pane.show(pr, diff)
+
+    def _showing(self, pr: PR) -> DiffPane | None:
+        """The diff's pane, if it's still there for ``pr``'s diff: not closed, nor showing
+        another PR's, nor gone with Purr quitting (a fetch can outlast it)."""
+        pane = next(iter(self.query(DiffPane)), None)
+        if pane and self.diff_shown and pane.pr and pane.pr.ref == pr.ref:
+            return pane
+        return None
 
     def close_diff(self) -> None:
         """The list and the PR's pane again, in place of the diff, the focus back where it
@@ -684,8 +692,10 @@ class RepoView(PRKeys):
 
     async def _refetch_diff(self, shown: PR) -> None:
         pr = await self.purr_app.purr.store.get_pr(shown.ref) or shown  # pushed: a new head
-        if await self._fetch_diff(pr) is None and (diff := self.purr_app.details.diff(pr)):
-            await self.diff.update(pr, diff)
+        error = await self._fetch_diff(pr)
+        diff, pane = self.purr_app.details.diff(pr), self._showing(pr)
+        if error is None and diff and pane:
+            await pane.update(pr, diff)
 
     @on(DiffPane.Closed)
     def _diff_closed(self) -> None:
