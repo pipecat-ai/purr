@@ -172,6 +172,8 @@ class GitHubWorker(BaseWorker):
         self._replies_due: set[PRRef] | None = None
         self._said: dict[PRRef, list[Remark]] = {}  # what's said on each, as last read
         self._opened: dict[PRRef, float] = {}  # PRs Purr opened -> when (time.monotonic())
+        # PRs Purr reviewed for you that no longer ask for you, till what's said there is read.
+        self._letting_go: set[PRRef] = set()
 
     async def on_activated(self, args: dict | None) -> None:
         await super().on_activated(args)
@@ -190,13 +192,17 @@ class GitHubWorker(BaseWorker):
 
     async def poll(self) -> SyncPlan:
         """Fetch from GitHub, update the store and broadcast what changed: the list as soon
-        as it's in, then the replies to you (reading them takes a request per 20 PRs)."""
+        as it's in, then the replies to you (reading them takes a request per 20 PRs), and
+        the PRs that aren't yours now."""
         async with self._lock:
             before, plan = await self._sync()
         await self._back_to_you(plan)
         await self._broadcast(plan.changes, updated=not plan.empty)
-        replied, replies_changed = await self._read_replies(_changed(before, plan))
-        await self._broadcast(replied, updated=replies_changed)
+        self._letting_go.update(plan.let_go)
+        due = _changed(before, plan) | self._letting_go
+        replied, replies_changed = await self._read_replies(due)
+        let_go = await self._let_go()
+        await self._broadcast(replied, updated=replies_changed or let_go)
         await self.send_bus_message(Synced(source=self.name))
         return plan
 
@@ -386,6 +392,32 @@ class GitHubWorker(BaseWorker):
             pr = await self._store.get_pr(change.pr)
             if pr and pr.state == PRState.DONE and not pr.authored:
                 await self._store.set_pr_state(pr.ref, PRState.NEEDS_YOU)
+
+    async def _let_go(self) -> bool:
+        """The PRs Purr reviewed for you that no longer ask for you (see purr.sync), once
+        what's said on them is read (if it couldn't be, next poll). Those you had no part in
+        aren't yours now: each goes back to not reviewed (to Others reviewing, if someone
+        else is on it), what its agent proposed dismissed. Its review stays. Returns whether
+        any went back."""
+        read = self._letting_go - (self._replies_due or set())
+        self._letting_go -= read
+        let_go = [ref for ref in sorted(read, key=str) if await self._not_yours(ref)]
+        for ref in let_go:
+            for action in await self._store.pending_actions(ref):
+                await self._dismiss(action.id)
+            await self._store.set_pr_state(ref, PRState.NOT_REVIEWED)
+        return bool(let_go)
+
+    async def _not_yours(self, ref: PRRef) -> bool:
+        """Purr's review of it still waits on you, it still doesn't ask for you, and you had
+        no part in it: nothing said on GitHub, nothing posted through Purr, no agent at it."""
+        pr = await self._store.get_pr(ref)
+        if pr is None or pr.state != PRState.NEEDS_YOU or pr.requested_from_me:
+            return False
+        said = any(remark.yours for remark in self._said.get(ref, []))
+        if pr.assigned_to_me or pr.involved or pr.verdict or pr.replies or said:
+            return False
+        return not (await self._store.acted(ref) or await self._store.running(ref))
 
     async def _needs_you_if_replied(self, pr: PR) -> None:
         """A PR with replies to you needs you; once none are left, it settles back."""

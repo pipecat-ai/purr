@@ -1462,6 +1462,15 @@ class Store:
         )
         return bool(row) and _action(row).kind == ActionKind.APPROVE
 
+    async def acted(self, ref: PRRef) -> bool:
+        """Whether Purr posted anything on the PR for you (a comment, a verdict, a push...)."""
+        row = await self._fetchone(
+            f"{self._ACTION_SELECT} WHERE prs.repo = ? AND prs.number = ?"
+            " AND pending_actions.status = ? LIMIT 1",
+            (ref.repo, ref.number, ActionStatus.EXECUTED),
+        )
+        return row is not None
+
     async def approved_head(self, ref: PRRef) -> str | None:
         """The commit you approved the PR at, if approving it is your latest verdict there
         (given on GitHub or through Purr)."""

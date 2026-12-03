@@ -28,6 +28,7 @@ from purr.models import (
     PRChange,
     PRRef,
     PRState,
+    Remark,
     Reply,
     Verdict,
 )
@@ -391,6 +392,44 @@ async def test_a_verdict_on_github_leaves_the_agents_comments_to_you(setup):
 
     await request(client, DismissAction(action_id=comment.id))
     assert (await store.get_pr(ref)).state == PRState.DONE
+
+
+async def test_a_pr_reviewed_for_you_goes_back_once_someone_else_takes_it(setup):
+    """You unassign yourself (#1), or your review request is removed (#2), and someone else
+    takes it: Purr's review was for you, so the PR goes back to not reviewed (under Others
+    reviewing), and what its agent proposed goes. Its review stays. Not if you took part
+    (#3): GitHub has what you said, though the searches don't say yet."""
+    store, github, worker, client = setup
+    await client.next_event(Synced)
+    await store.add_repo("pipecat-ai/pipecat")
+    refs = [PRRef("pipecat-ai/pipecat", n) for n in (1, 2, 3)]
+    yours = [remote(n, assignees=("me",), head_sha="def") for n in (1, 3)]
+    asked = remote(2, assignees=("alice",), head_sha="def")
+    github.open["pipecat-ai/pipecat"] = [*yours, asked]
+    github.assigned, github.requested = list(yours), [asked]
+    await worker.poll()
+    proposals = []
+    for ref in refs:
+        review = await store.start_review(ref)
+        await store.finish_review(review.id, summary="Fine", findings=[])
+        await store.set_pr_state(ref, PRState.NEEDS_YOU)
+        proposal = await store.add_pending_action(ref, kind=ActionKind.APPROVE, description="LGTM")
+        proposals.append(proposal)
+
+    later = "2026-11-21T10:00:00Z"
+    taken = [remote(n, assignees=("alice",), head_sha="def", updated_at=later) for n in (1, 2, 3)]
+    github.open["pipecat-ai/pipecat"] = github.updates["pipecat-ai/pipecat"] = taken
+    github.assigned, github.requested = [], []
+    github.said = {refs[2]: [Remark("me", "Looking", later, yours=True)]}
+    await worker.poll()
+
+    for ref, proposal in zip(refs[:2], proposals, strict=False):
+        pr = await store.get_pr(ref)
+        assert (pr.state, pr.others_on_it) == (PRState.NOT_REVIEWED, True)
+        assert (await store.get_pending_action(proposal.id)).status == ActionStatus.DISMISSED
+        assert await store.latest_review(ref) is not None
+    assert (await store.get_pr(refs[2])).state == PRState.NEEDS_YOU
+    assert (await store.get_pending_action(proposals[2].id)).status == ActionStatus.PENDING
 
 
 async def test_replies_are_read_for_every_reviewed_pr_on_startup():

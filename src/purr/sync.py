@@ -15,6 +15,9 @@ Pure functions, so the rules are easy to test without GitHub or a database:
 - A PR that drops out of every search is removed if Purr never reviewed it. If
   Purr did, it stays, and its GitHub state is looked up to tell closed/merged
   from "drafted" or "unassigned from you elsewhere".
+- A PR Purr reviewed for you that no longer asks for you (your review request
+  removed, or you unassigned), still listed, is let go (``SyncPlan.let_go``):
+  unless you took part on GitHub, it isn't yours now (see the GitHub worker).
 - Between full syncs, a repo is synced incrementally: only PRs updated since
   the last sync are fetched, and each is classified as listed or not. PRs that
   weren't updated are left as they are.
@@ -47,6 +50,7 @@ class SyncPlan:
     deletes: list[PRRef] = field(default_factory=list)
     gh_states: dict[PRRef, GHState] = field(default_factory=dict)
     changes: list[Change] = field(default_factory=list)
+    let_go: list[PRRef] = field(default_factory=list)  # see _let_go
 
     @property
     def empty(self) -> bool:
@@ -247,6 +251,19 @@ def _plan_found_again(
         plan.report(new.ref, PRChange.REQUESTED, new.title)
     if new.head_sha != old.head_sha and old.state != PRState.NOT_REVIEWED:
         plan.report(new.ref, PRChange.NEW_COMMITS, new.title)
+    if _let_go(old, new):
+        plan.let_go.append(new.ref)
+
+
+def _let_go(old: PR, new: PR) -> bool:
+    """Purr's review of it waits on you, and it asked for you (your review requested, or
+    assigned to you) but no longer does: if you haven't taken part on GitHub, it isn't
+    yours now. Whether you have, the searches tell late; the PR itself, read after, tells
+    for sure."""
+    asked = old.requested_from_me or old.assigned_to_me
+    asks = new.requested_from_me or new.assigned_to_me
+    waiting = old.state == PRState.NEEDS_YOU and not new.authored
+    return asked and not asks and waiting and not new.involved
 
 
 def _plan_gone(plan: SyncPlan, old: PR, status: PRStatus | None, *, me: str, watched: bool) -> None:

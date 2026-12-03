@@ -176,6 +176,34 @@ def test_prs_leaving_the_pool_are_dropped_unless_reviewed():
     ]
 
 
+def test_a_pr_reviewed_for_you_that_no_longer_asks_for_you_is_let_go():
+    """Unassigned, or your review request removed, while Purr's review of it waits on you:
+    unless you took part on GitHub, it isn't yours now (the worker reads the PR to be sure).
+    """
+    waits = {"state": PRState.NEEDS_YOU}
+    assigned = {"assigned_to_me": True, "assignees": ("me",)}
+    current = [
+        stored(1, **waits, **assigned),  # you unassigned yourself
+        stored(2, **waits, requested_from_me=True),  # your review request removed
+        stored(3, **waits, **assigned),  # unassigned, but you commented
+        stored(4, state=PRState.REVIEWING, **assigned),  # unassigned, its agent at it
+        stored(5, **waits, **assigned, requested_from_me=True),  # unassigned, still asked
+        stored(6, **waits),  # never asked: you took it from Others reviewing
+        stored(7, "other/repo", **waits, **assigned),  # gone from every search: kept
+    ]
+    taken = [remote(n, assignees=("alice",)) for n in range(1, 7)]
+    snapshot = Snapshot(
+        open={"pipecat-ai/pipecat": taken},
+        assigned=[],
+        requested=[taken[4]],
+        involved=[taken[2]],
+        viewer="me",
+    )
+    statuses = {PRRef("other/repo", 7): PRStatus(GHState.OPEN, "aaa")}
+    plan = plan_sync(current, snapshot, watched=WATCHED, statuses=statuses)
+    assert plan.let_go == [PRRef("pipecat-ai/pipecat", n) for n in (1, 2)]
+
+
 def test_a_merged_pr_a_search_still_lists_stays_merged():
     """GitHub's search lags: right after you merge a PR, it can still list it as open (and
     assigned to you). Only the PR's status says it's open again."""
