@@ -1007,7 +1007,7 @@ class ReviewWorker(BaseWorker):
                 "on top of them."
             )
         try:
-            unpushed = await self._repos.unpushed(ref, pr.head_sha, pr.base or "")
+            unpushed = await self._repos.unpushed(ref, pr.head_sha, pr.base)
         except GitError as e:
             raise Refused(str(e)) from e
         if not (commits := unpushed.commits):

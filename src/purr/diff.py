@@ -22,8 +22,7 @@ from itertools import pairwise
 GENERATED = ("*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.svg")
 
 _MARKS = {"+", "-", "\\"}  # how a hunk line starts, besides a space
-_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-_SPAN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")  # with their lengths
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")  # starts and lengths
 
 # What git says about a file before its hunks, as a short note.
 _NOTES = {
@@ -116,7 +115,7 @@ def gaps(file: File) -> tuple[Gap, ...]:
     old = new = 0  # the last line numbers seen, in the base and the PR
     for index, line in enumerate(file.lines):
         if line.kind == "@@" and (hunk := _HUNK.match(line.text)):
-            old_start, new_start = int(hunk[1]), int(hunk[2])
+            old_start, new_start = int(hunk[1]), int(hunk[3])
             if new_start > new + 1:
                 found.append(Gap(index, new + 1, new_start - 1, new_start - old_start))
             old, new = old_start - 1, new_start - 1  # its lines start there
@@ -171,7 +170,7 @@ def _hunks(lines: list[str]) -> list[Line]:
     parsed, old, new = [], 0, 0
     for text in lines:
         if hunk := _HUNK.match(text):
-            old, new = int(hunk[1]), int(hunk[2])
+            old, new = int(hunk[1]), int(hunk[3])
             parsed.append(Line("@@", text))
             continue
         kind = text[:1] if text[:1] in _MARKS else " "  # an empty line: context
@@ -219,7 +218,7 @@ def no_context(changes: str) -> dict[str, Changed]:
         elif hunk is None:  # the file's header: what git says about it
             file.created |= text.startswith("new file mode")
             file.deleted |= text.startswith("deleted file mode")
-        if span := _SPAN.match(text):  # git leaves out a length of 1
+        if span := _HUNK.match(text):  # git leaves out a length of 1
             old, old_len, new, new_len = (int(n) if n else 1 for n in span.groups())
             hunk = Hunk(old, old_len, new, new_len)
             file.hunks.append(hunk)
