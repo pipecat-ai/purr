@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.8.2] - 2026-12-02
+
+### Fixed
+
+- After Purr pushed the agent's fix for what its review found, the PR wasn't
+  offered for approval: the review's findings were still those from before the
+  push. Now the agent says which of them the push resolves and updates its
+  review, and proposes approving once none are left.
+  (PR [#113](https://github.com/pipecat-ai/purr/pull/113))
+
 ## [0.8.1] - 2026-12-02
 
 ### Fixed
