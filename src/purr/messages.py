@@ -239,10 +239,22 @@ class ApproveAction(Request[Posted]):
 
 @dataclass(kw_only=True)
 class ApprovePR(Request[Posted]):
-    """Approve the PR as you, with nothing proposed: it waits for your verdict alone."""
+    """Approve the PR as you, reviewed or not, with what ``body`` says (LGTM if nothing) as
+    its comment. What the agent proposed is set aside: approving it is your decision."""
 
     worker: ClassVar[str] = GITHUB_WORKER
     pr: PRRef
+    body: str = ""
+
+
+@dataclass(kw_only=True)
+class ClosePR(Request[Posted]):
+    """Close the PR as you, unmerged, with what ``body`` says (if anything) as a comment
+    first, reviewed or not."""
+
+    worker: ClassVar[str] = GITHUB_WORKER
+    pr: PRRef
+    body: str = ""
 
 
 @dataclass(kw_only=True)

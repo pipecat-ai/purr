@@ -29,9 +29,10 @@ def test_parse():
 
 def test_suggestions():
     names = lambda text: [c.name for c in suggestions(text, SKILLS)]  # noqa: E731
-    assert names("/co") == ["cost", "compact", "context"]
+    # Your decisions first: they're what you type most.
+    assert names("/co") == ["comment", "cost", "compact", "context"]
     assert names("/prose") == ["pipecat:prose-review"]  # by what's in the name, too
-    assert names("/r") == ["review"]  # but not from one letter
+    assert names("/r") == ["request-changes", "rebase", "run-ci", "review"]  # not from one letter
     assert names("/pipecat:d") == ["pipecat:docstring"]
     assert "help" in names("/") and "pipecat:docstring" in names("/")
     assert names("/cost ") == [] and names("hello") == [] and names("/a\nb") == []
@@ -40,6 +41,7 @@ def test_suggestions():
 def test_help_and_cost():
     text = plain(render_help(SKILLS))
     assert "/review [quick|full]" in text and "/compact" in text
+    assert "Your decisions" in text and "/close [why]" in text and "/allow [always]" in text
     assert "/pipecat:prose-review" in text and "Check the prose" in text
 
     assert "Nothing has run" in plain(render_cost([]))

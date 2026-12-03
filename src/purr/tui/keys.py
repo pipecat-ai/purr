@@ -21,7 +21,9 @@ REPO_KEYS = {
     "mark": Binding("space", "mark", "Mark"),
     # Whatever the decision box offers: do or dismiss a proposal, allow or deny a
     # permission request, merge. The box says them, with what each does, so the footer
-    # doesn't; ? lists them, a saying what it does (see MainScreen.describe_key).
+    # doesn't; ? lists them, a saying what it does (see MainScreen.describe_key). They're
+    # the commands you'd type in the prompt (/approve, /dismiss…: PRKeys.decide), and a
+    # and x take two presses, so a stray one does nothing (PRKeys._press).
     "approve": Binding("a", "approve", "Accept", show=False),
     "always": Binding("A", "always", "Always allow", show=False),
     "dismiss": Binding("x", "dismiss", "Dismiss", show=False),

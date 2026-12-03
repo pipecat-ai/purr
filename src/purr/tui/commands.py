@@ -1,9 +1,11 @@
 """Slash commands in a PR's prompt.
 
-Purr's own are handled by Purr and never reach the agent. Anything else that
-starts with ``/`` goes to the PR's Claude Code session as typed: Claude Code's
-commands that make sense here (``/compact``, ``/context``), the repo's skills
-(``/pipecat:prose-review``), and your own.
+Purr's own are handled by Purr and never reach the agent: among them, your
+decisions on the PR (``/approve``, ``/merge``…), which ``a``, ``x``, ``m`` and
+``A`` are the keys for, and which take what you'd say with them (``/close main has
+it``). Anything else that starts with ``/`` goes to the PR's Claude Code session as
+typed: Claude Code's commands that make sense here (``/compact``, ``/context``), the
+repo's skills (``/pipecat:prose-review``), and your own.
 """
 
 from dataclasses import dataclass
@@ -34,12 +36,30 @@ PURR_COMMANDS = [
     Command("claude", "", "This conversation in Claude Code itself, for hands-on work (same as c)"),
     Command("theme", "[name]", "Purr's colors: pick a theme, each shown as you move to it"),
 ]
+# Your decisions: what the decision box offers (a and x run them for you), or your
+# verdict whatever it offers (approve, close, merge). PRKeys.decide does them. A new
+# one: a line here, and its handler in PRKeys._DECISIONS.
+DECISIONS = [
+    Command("approve", "[comment]", "Approve the PR, with what you write as its comment"),
+    Command("request-changes", "", "Post the review the agent proposes, requesting changes"),
+    Command("comment", "", "Post the comment the agent proposes, or your comments on the diff"),
+    Command("close", "[why]", "Close the PR without merging it, saying why if you write it"),
+    Command("merge", "", "Where the PR stands for merging; once more, merge it"),
+    Command("push", "", "Push the commits the agent proposes"),
+    Command("open-pr", "", "Open the PR of yours the agent proposes, with its commit"),
+    Command("rebase", "", "Have the agent rebase the PR: you see its push first"),
+    Command("run-ci", "", "Approve and run the workflows GitHub holds for approval"),
+    Command("dismiss", "", "Set aside what the box shows: a proposal, replies, where it stands"),
+    Command("allow", "[always]", "Let the agent do what it asks: once, or from now on"),
+    Command("deny", "", "Don't let it (or write what to do instead)"),
+]
+DECISION_NAMES = {command.name for command in DECISIONS}
 # Claude Code's own, worth having here; they go to the session as typed.
 CLAUDE_CODE_COMMANDS = [
     Command("compact", "", "Summarize the conversation so far, to keep going in a long one"),
     Command("context", "", "What's taking up the conversation's context"),
 ]
-PURR_NAMES = {command.name for command in PURR_COMMANDS}
+PURR_NAMES = {command.name for command in PURR_COMMANDS} | DECISION_NAMES
 
 
 def parse(text: str) -> tuple[str, str] | None:
@@ -51,11 +71,13 @@ def parse(text: str) -> tuple[str, str] | None:
 
 
 def suggestions(text: str, skills: list[RepoSkill]) -> list[Command]:
-    """Commands that start with what's typed (``/re``): Purr's, Claude Code's, the repo's skills."""
+    """Commands that start with what's typed (``/re``): your decisions, Purr's other
+    commands, Claude Code's, the repo's skills."""
     if not text.startswith("/") or " " in text or "\n" in text:
         return []
     typed = text[1:].lower()
     everything = [
+        *DECISIONS,  # first: they're what you type most
         *PURR_COMMANDS,
         *CLAUDE_CODE_COMMANDS,
         *_skill_commands(skills),
@@ -87,6 +109,8 @@ def render_help(skills: list[RepoSkill]) -> RenderableType:
     parts: list[RenderableType] = [
         Text("Purr's commands", style="bold magenta"),
         table(PURR_COMMANDS),
+        Text("\nYour decisions", style="bold magenta"),
+        table(DECISIONS),
         Text("\nPassed to Claude Code", style="bold magenta"),
         table(CLAUDE_CODE_COMMANDS),
     ]

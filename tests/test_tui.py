@@ -265,6 +265,19 @@ def working(app: PurrApp) -> str:
     return str(line.render()) if line.display else ""
 
 
+async def decide(pilot, app: PurrApp, typed: str) -> None:
+    """Type a decision in the PR's prompt (``/close main has it``) and send it; the focus
+    goes back where it was."""
+    from purr.tui.prompt import PromptArea
+
+    was = app.focused
+    app.main.repo.session.query_one(PromptArea).focus()
+    await pilot.press(*typed, "enter")
+    if was is not None:
+        was.focus()
+    await pilot.pause()
+
+
 async def test_reviewing_from_the_keyboard(tmp_path):
     github = FakeGitHub()
     agent, writer = FakeAgent(), FakeWriter()
@@ -312,7 +325,16 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: "review: found 1 issue" in header(app))
         assert "Full review: found 1 issue" in header(app) and "Planned" not in header(app)
 
-        # a posts the proposed review. Then there's nothing for it to do: it's not shown.
+        # a, pressed twice, posts the proposed review: the first press says what the
+        # second does, and any other key takes it back, so a stray a does nothing.
+        await pilot.press("a")
+        await until(pilot, lambda: "a again: request changes · any other key" in decision(app))
+        await pilot.press("e")
+        await until(pilot, lambda: "a again" not in decision(app))
+        await pilot.press("a")
+        await until(pilot, lambda: "a again" in decision(app))
+        assert writer.reviews == []
+        # Then there's nothing for it to do: it's not shown.
         await pilot.press("a")
         await until(pilot, lambda: writer.reviews)
         assert writer.reviews[0]["event"] == "REQUEST_CHANGES"
@@ -329,7 +351,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         assert "uv run pytest" in decision(app)
         await until(pilot, lambda: "Allow once" in key_help(app))
         assert not footer(app) & {"Allow once", "Always allow"}
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: agent.answers == [True])
         agent.ask = None
         # Still in the list, where esc goes home rather than stopping the agent.
@@ -1193,11 +1215,12 @@ async def test_slash_commands(tmp_path):
         prompt = app.main.repo.session.query_one(PromptArea)
         prompt.focus()
 
-        # / shows what you can type; tab fills in the highlighted one, enter runs it.
+        # / shows what you can type, your decisions first; tab fills in the highlighted
+        # one, enter runs it.
         await pilot.press("slash", "c", "o")
-        await until(pilot, lambda: len(suggested()) == 3)
-        assert suggested()[0].startswith("/cost")
-        await pilot.press("down", "tab")
+        await until(pilot, lambda: len(suggested()) == 4)
+        assert suggested()[0].startswith("/comment") and suggested()[1].startswith("/cost")
+        await pilot.press("down", "down", "tab")
         assert prompt.text == "/compact "
         prompt.clear()
         await pilot.press("slash", "c", "o", "s", "enter")  # fills it in...
@@ -1440,7 +1463,7 @@ async def test_a_review_at_work_keeps_moving(tmp_path):
         assert not working.display and mark() not in FRAMES
 
         # Done: still.
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: "review: found 1 issue" in header(app))
         await until(pilot, lambda: not working.display and mark() not in FRAMES)
 
@@ -1872,8 +1895,8 @@ async def test_the_decision_box_shows_only_when_its_needed(tmp_path):
         await until(pilot, lambda: "[a] request changes" in decision(app))
         await until(pilot, lambda: not app.purr.runner.get_worker("reviews").running)
 
-        # Typing hides it (a and x type there); an empty prompt, or leaving it, brings it
-        # back, since a and x work again.
+        # Writing hides it (a and x type there); an empty prompt, or leaving it, brings it
+        # back, since a and x work again; so does typing a command, which answers it.
         await pilot.press("enter")
         assert focused(app) == "prompt" and "[a] request changes" in decision(app)
         await pilot.press("w")
@@ -1884,7 +1907,9 @@ async def test_the_decision_box_shows_only_when_its_needed(tmp_path):
         assert focused(app) == "transcript" and "[a] request changes" in decision(app)
         await pilot.press("enter")
         assert decision(app) == ""
-        await pilot.press("backspace", "escape", "x")  # dismissed: your verdict's next
+        await pilot.press("backspace", "slash")
+        assert "[a] request changes" in decision(app)
+        await pilot.press("backspace", "escape", "x", "x")  # dismissed: your verdict's next
         await until(pilot, lambda: "No verdict yet" in decision(app))
 
         # While the agent works on what you wrote, it waits, and so does a: what the agent
@@ -1937,7 +1962,7 @@ async def test_a_rebases_a_pr_with_conflicts(tmp_path):
         await pilot.press("m")
         await until(pilot, lambda: "Can't merge #1 yet:" in decision(app))
         assert "[a] rebase it" in decision(app) and app.main.repo.a_does() == "Rebase"
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: len(agent.runs) == 2)
         assert agent.runs[1]["prompt"].endswith(rebase_request("main"))
         await until(pilot, lambda: "> Rebase the PR on main: it has conflicts" in transcript(app))
@@ -1971,7 +1996,7 @@ async def test_approving_and_merging_without_a_review(tmp_path):
         await until(pilot, lambda: repo.session.pr is not None and repo.session.pr.ref == typo)
         await until(pilot, lambda: "Not reviewed, and no verdict yet." in decision(app))
         assert "[a] approve PR" in decision(app) and repo.a_does() == "Approve PR"
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: "You approved it." in decision(app))
         assert writer.reviews[-1]["event"] == "APPROVE" and writer.reviews[-1]["commit_id"] == "abc"
         rows = lambda: option_texts_of(repo)  # noqa: E731
@@ -1986,10 +2011,78 @@ async def test_approving_and_merging_without_a_review(tmp_path):
         await pilot.press("m")
         await until(pilot, lambda: "Can't merge #8 yet:" in decision(app))
         assert "✗ You haven't approved it" in decision(app) and "[a] approve it" in decision(app)
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: "Squash and merge #8 into main?" in decision(app))
         await pilot.press("m")
         await until(pilot, lambda: (pin, "squash", "def", "") in writer.merges)
+        assert app.purr.agent.runs == []  # no review, no tokens
+
+
+async def test_asking_about_a_pr_never_reviewed_starts_its_review(tmp_path):
+    """Asking about a PR nobody reviewed here starts its review, as r does, and you're
+    assigned. The agent reads what you asked as it reviews."""
+    from purr.models import PRRef
+    from purr.tui.prompt import PromptArea
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    agent, writer = app.purr.agent, app.purr._writer
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: "Not reviewed, and no verdict yet." in decision(app))
+        agent.gate = asyncio.Event()  # the review holds, to read it as it reviews
+        prompt = app.main.repo.session.query_one(PromptArea)
+        prompt.focus()
+        await pilot.press(*"why a lock?", "enter")
+        await until(pilot, lambda: "> why a lock?" in transcript(app))
+        assert prompt.text == "" and [run["resume"] for run in agent.runs] == [False]
+        await until(pilot, lambda: writer.assigned == [PRRef("pipecat-ai/pipecat", 1)])
+
+        agent.gate.set()
+        await until(pilot, lambda: "[a] request changes" in decision(app))
+        assert agent.read == ["why a lock?"] and len(agent.runs) == 1
+        assert "> why a lock?" in transcript(app)
+
+
+async def test_a_pressed_once_is_taken_back_after_a_few_seconds(tmp_path, monkeypatch):
+    monkeypatch.setattr("purr.tui.pr_keys.ARM_SECONDS", 0.2)
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    writer = app.purr._writer
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: len(pr_ids(app)) == 1)
+        await pilot.press("r")
+        await until(pilot, lambda: "[a] request changes" in decision(app))
+        await pilot.press("x")
+        await until(pilot, lambda: "x again: dismiss · any other key cancels" in decision(app))
+        await until(pilot, lambda: "x again" not in decision(app))  # taken back
+        await pilot.press("x")  # a first press again, not the second
+        await until(pilot, lambda: "x again" in decision(app))
+        assert "[a] request changes" in decision(app) and writer.reviews == []
+
+
+async def test_close_closes_a_pr_with_no_review(tmp_path):
+    """Its diff says it isn't worth a review: /close closes it, saying why if you like,
+    and the cursor moves on."""
+    from purr.models import PRRef
+
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(7, title="Not needed")]
+    writer = app.purr._writer
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: "[a] approve PR   /close [why]" in decision(app))
+        await decide(pilot, app, "/close main has it")
+        await until(pilot, lambda: writer.closed == [PRRef("pipecat-ai/pipecat", 7)])
+        assert [(r["event"], r["body"]) for r in writer.reviews] == [("COMMENT", "main has it")]
+        await until(pilot, lambda: any("DONE (1)" in row for row in option_texts_of(app.main.repo)))
         assert app.purr.agent.runs == []  # no review, no tokens
 
 
@@ -2033,7 +2126,7 @@ async def test_requests_for_your_review_and_replies_to_you(tmp_path):
         await app.goto_pr(answered)
         await until(pilot, lambda: "alice replied" in decision(app))
         assert "alice · bus.py:42: Fixed, see the test." in decision(app)
-        await pilot.press("x")
+        await pilot.press("x", "x")
 
         async def settled() -> bool:
             pr = await store.get_pr(answered)
@@ -2174,7 +2267,7 @@ async def test_once_merged_the_cursor_goes_to_whats_next(tmp_path):
         assert on(9) and not said("next: #9")
         # Requesting changes (a, as proposed): its part's done, on to the next.
         await until(pilot, lambda: "[a] request changes" in decision(app))
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: on(6))
         assert said("next: #6, needs you")
 
@@ -2217,7 +2310,7 @@ async def test_a_merge_it_cant_do_says_so_and_x_closes_it(tmp_path):
 
         await until(pilot, still)
         # x: the box goes.
-        await pilot.press("x")
+        await pilot.press("x", "x")
         await until(pilot, lambda: "Can't merge" not in decision(app))
         assert "You approved it." in decision(app)
 
@@ -2231,7 +2324,7 @@ async def test_a_merge_it_cant_do_says_so_and_x_closes_it(tmp_path):
         await app.bus.send_bus_message(event)
         await until(pilot, lambda: "Push it?" in decision(app))
         assert session.state().merge is None
-        await pilot.press("x")
+        await pilot.press("x", "x")
         await until(pilot, lambda: "Push it?" not in decision(app))
         await pilot.press("m")
         await until(pilot, lambda: "Can't merge #7 yet:" in decision(app))
@@ -3064,7 +3157,7 @@ async def test_the_merge_box_runs_ci_that_waits_for_approval(tmp_path, monkeypat
         assert "⚠ CI hasn't run: 2 workflows wait for approval (tests, build)" in shown
         assert "[a] approve and run CI   [m] merge anyway" in shown
         assert app.main.repo.a_does() == "Run CI"
-        await pilot.press("a")
+        await pilot.press("a", "a")
         writer = app.purr._writer
         await until(pilot, lambda: len(writer.approved_runs) == 2)
         assert sorted(run for _, run in writer.approved_runs) == [11, 12]
@@ -3225,7 +3318,7 @@ async def test_a_pr_has_one_merge_follow_up_at_most(tmp_path, monkeypatch):
         await pilot.press("m")
         await until(pilot, lambda: "Unit Tests" in decision(app))
         assert merge_follow_ups(app) == 1
-        await pilot.press("x")
+        await pilot.press("x", "x")
         await until(pilot, lambda: "Unit Tests" not in decision(app))
         await pilot.press("m")
         await until(pilot, lambda: "Unit Tests" in decision(app))
@@ -3244,12 +3337,15 @@ async def test_a_pr_has_one_merge_follow_up_at_most(tmp_path, monkeypatch):
 
 async def test_what_you_send_stays_with_its_pr_when_you_move_on(tmp_path):
     from purr.messages import MessageSent, SendMessage
+    from purr.models import PRRef
 
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(7), remote(8)]
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        # #7 was reviewed: there's a conversation to write in.
+        await app.purr.store.start_review(PRRef("pipecat-ai/pipecat", 7), session_id="s7")
         await pilot.press("1")
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         repo = app.main.repo
@@ -3440,12 +3536,12 @@ async def test_a_shows_the_push_under_way_at_once(tmp_path):
             return rows[0].strip()[0] if rows else ""
 
         repos.push_gate = asyncio.Event()
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: "Pushing…" in working(app))
         assert "esc to stop" not in working(app)
         assert not decision(app) and "Push" not in key_help(app)
         await until(pilot, lambda: mark() in FRAMES)
-        await pilot.press("a")  # it's under way: a again does nothing
+        await pilot.press("a", "a")  # it's under way: a again does nothing
 
         repos.push_gate.set()
         # Done: it says so (the moment its own refresh is), and the spinners stop.
@@ -3460,7 +3556,7 @@ async def test_a_shows_the_push_under_way_at_once(tmp_path):
         )
         await app.main.repo.session.refresh_status()
         await until(pilot, lambda: "[x] drop" in decision(app))
-        await pilot.press("x")
+        await pilot.press("x", "x")
         await until(pilot, lambda: any("Dropped" in n.message for n in app._notifications))
         assert repos.dropped == [(ref, "abc")]
 
@@ -3491,7 +3587,7 @@ async def test_a_opens_the_new_pr_the_agent_proposes(tmp_path):
         await app.main.repo.session.refresh_status()
         await until(pilot, lambda: "[a] open PR" in decision(app))
 
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: any("Opened" in n.message for n in app._notifications))
         assert [new["head"] for new in writer.opened] == ["fix/bus"]
         # To #7's agent; #7000, assigned to you, gets a review of its own.
@@ -3515,11 +3611,11 @@ async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
 
         # x dismisses what's proposed: no verdict yet, so it still needs you, and a
         # approves it, as the footer and the decision box say.
-        await pilot.press("x")
+        await pilot.press("x", "x")
         await until(pilot, lambda: "No verdict yet" in decision(app))
         assert "[a] approve PR" in decision(app)
         await until(pilot, lambda: "Approve PR" in key_help(app))
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: writer.reviews)
         assert writer.reviews[-1]["event"] == "APPROVE"
         store = app.purr.store
@@ -3532,7 +3628,8 @@ async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
 async def test_a_doesnt_approve_a_pr_its_review_found_issues_in(tmp_path):
     """The review found an issue (main has the fix already, say) and proposed a comment.
     Posted, the PR still has no verdict, but approving it would go against what the agent
-    said: a doesn't, and the box says what to do instead."""
+    said: a doesn't, and the box says what to do instead. /approve, typed, does: it's your
+    call, and it takes a comment."""
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
     app.purr.agent.proposes = (ActionKind.COMMENT, "Say main has it", {"body": "Main has it."})
@@ -3544,13 +3641,19 @@ async def test_a_doesnt_approve_a_pr_its_review_found_issues_in(tmp_path):
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] post comment" in decision(app))
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await until(pilot, lambda: "No verdict yet, and the review found issues" in decision(app))
-        assert "[a]" not in decision(app) and "request changes, or to close it" in decision(app)
+        assert "[a]" not in decision(app) and "/close [why]   or ask" in decision(app)
         assert app.main.repo.a_does() == "" and "Approve PR" not in key_help(app)
-        await pilot.press("a")
+        await pilot.press("a", "a")
         await pilot.pause(0.2)
         assert [review["event"] for review in writer.reviews] == ["COMMENT"]
+        await decide(pilot, app, "/approve Fine by me after all")
+        await until(pilot, lambda: len(writer.reviews) == 2)
+        assert (writer.reviews[1]["event"], writer.reviews[1]["body"]) == (
+            "APPROVE",
+            "Fine by me after all",
+        )
 
 
 async def _state_is(store, ref, state) -> bool:

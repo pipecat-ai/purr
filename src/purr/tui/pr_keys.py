@@ -1,5 +1,7 @@
-"""What the repo page's keys do to the selected PR (or the marked ones): review it,
-post or dismiss what's proposed, answer the agent, merge, and open it outside Purr."""
+"""What the repo page's keys do to the selected PR (or the marked ones), and your
+decisions on it, typed in its prompt (``/approve``, ``/merge``…) or with their keys
+(``a a``, ``x x``, ``m``, ``A``): review it, post or dismiss what's proposed, answer
+the agent, merge, and open it outside Purr."""
 
 import asyncio
 import os
@@ -11,6 +13,7 @@ from functools import partial
 from typing import NamedTuple
 
 from textual import work
+from textual.timer import Timer
 
 from purr.claude import NO_CLAUDE_CODE, claude_cli
 from purr.jobs import NotFound, PurrError, Request
@@ -22,6 +25,7 @@ from purr.messages import (
     ApproveRuns,
     AssignMe,
     CheckMerge,
+    ClosePR,
     DismissAction,
     DismissReplies,
     GetWorktree,
@@ -31,19 +35,21 @@ from purr.messages import (
     PostComments,
     StopAgent,
 )
-from purr.models import PR, ActionKind, GHState, PRRef, ReviewStatus
+from purr.models import PR, ActionKind, GHState, PendingAction, PRRef, Quote, ReviewStatus
 from purr.review.agent import claude_code_command, opened_request, rebase_request
 from purr.tui.dialogs import AlwaysScreen, ConfirmScreen, NoticeScreen
 from purr.tui.merge_box import can_approve, can_rebase, can_run_ci, settling
-from purr.tui.session import PRSession, SessionState
+from purr.tui.session import POSTED_BY, PRSession, SessionState
 from purr.tui.views import PurrView
 
 
-def _review_anyway(taken: list[PR]) -> ConfirmScreen:
-    """Ask before reviewing PRs someone else is already on."""
+def _review_anyway(taken: list[PR], *, asking: bool) -> ConfirmScreen:
+    """Ask before reviewing PRs someone else is already on (``asking``: what you asked
+    would start its review)."""
     who = ", ".join(f"#{pr.number} ({', '.join(pr.assignees)})" for pr in taken)
+    why = "Asking starts your review of it. " if asking else ""
     return ConfirmScreen(
-        f"Someone's already on {who}. Review anyway?", "You'd be added as an assignee too."
+        f"Someone's already on {who}. Review anyway?", f"{why}You'd be added as an assignee too."
     )
 
 
@@ -73,6 +79,7 @@ def _shell() -> str:
 
 MERGE_RECHECK = 5.0  # seconds between asking GitHub again while checks run
 MERGEABLE_RECHECK = 2.0  # ... while it works out whether it can be merged (seconds)
+ARM_SECONDS = 3.0  # a or x pressed once: how long the second press has to do it
 
 
 def _recheck_in(merge: MergeReadiness | None) -> float:
@@ -81,8 +88,8 @@ def _recheck_in(merge: MergeReadiness | None) -> float:
     return MERGEABLE_RECHECK if merge and working_out(merge.check) else MERGE_RECHECK
 
 
-# What the spinner says while a does what's proposed ("Posting" for the rest), and once
-# it's done ("Posted").
+# What the spinner says while what the agent proposed is posted ("Posting" for the
+# rest), and once it's done ("Posted").
 _DOING = {
     ActionKind.PUSH: "Pushing",
     ActionKind.APPROVE: "Approving",
@@ -96,14 +103,74 @@ _MOVES_ON = (ActionKind.REQUEST_CHANGES, ActionKind.CLOSE)
 
 
 class _Post(NamedTuple):
-    """What a posts, what the spinner says meanwhile and once it's done, and whether your
+    """What's posted, what the spinner says meanwhile and once it's done, and whether your
     part's done after it (changes requested, or closed: the cursor moves on to what's
     next)."""
 
-    job: ApproveAction | PostComments | ApprovePR
+    job: ApproveAction | PostComments | ApprovePR | ClosePR
     doing: str
     done: str
     moves_on: bool = False
+
+
+def _posting(proposal: PendingAction) -> _Post:
+    """Posting what the agent proposed, as you."""
+    kind = proposal.kind
+    doing, done = _DOING.get(kind, "Posting"), _DONE.get(kind, "Posted")
+    return _Post(ApproveAction(action_id=proposal.id), doing, done, kind in _MOVES_ON)
+
+
+class _Armed(NamedTuple):
+    """a or x pressed once: which, the command the second press runs, on which PR, and
+    how many keys had been pressed by then (PurrApp.keys_pressed)."""
+
+    key: str
+    command: str
+    ref: str
+    at: int
+
+
+class _Typed(NamedTuple):
+    """What you typed (``/close`` and ``main has it``), on which PR, and the agent's
+    proposal on it (the oldest), if any."""
+
+    name: str
+    args: str
+    pr: PR
+    state: SessionState
+    proposal: PendingAction | None
+
+
+def _not_now(typed: _Typed) -> str:
+    """Why what you typed can't be done now ("" if it can). The agent's question comes
+    first; what you asked for before must be done; so must the agent's work (what it says
+    next may change what's proposed), bar where the PR stands for merging."""
+    state, pr = typed.state, typed.pr
+    if typed.name in ("allow", "deny"):
+        return "" if state.ask else "The agent isn't asking anything"
+    if state.ask:
+        return "The agent asks you something first: /allow or /deny"
+    if state.doing:
+        return f"{state.doing} still: wait till it's done"
+    if pr.gh_state != GHState.OPEN:
+        return f"#{pr.number} is {pr.gh_state.value} already"
+    merging = typed.name == "merge" or (typed.name == "dismiss" and state.merge is not None)
+    if state.progress and not merging:
+        return "The agent's at work on it: wait, or stop it first (esc)"
+    return ""
+
+
+def _not_proposed(typed: _Typed) -> str:
+    """The agent doesn't propose what you typed: what it proposes, if anything."""
+    if not (proposal := typed.proposal):
+        return f"Nothing for /{typed.name} to post on #{typed.pr.number}"
+    offered = POSTED_BY[proposal.kind]
+    return f"The agent proposes: {proposal.description}. /{offered} posts it, /dismiss drops it"
+
+
+def _merge_first(typed: _Typed) -> str:
+    """/rebase or /run-ci, with no merge box that offers it."""
+    return f"Nothing for /{typed.name} to do: /merge says where #{typed.pr.number} stands"
 
 
 class PRKeys(PurrView):
@@ -111,6 +178,8 @@ class PRKeys(PurrView):
 
     _prs: dict[str, PR]  # the listed PRs, by "owner/repo#123"
     _marked: set[str]  # the ones marked (space) to review together
+    _armed: _Armed | None = None  # a or x pressed once (_press)
+    _arm_timer: Timer | None = None
 
     def selected_pr(self) -> PR | None:
         raise NotImplementedError
@@ -151,29 +220,51 @@ class PRKeys(PurrView):
         targets = [pr for ref, pr in self._prs.items() if ref in self._marked]  # as listed
         if not targets and (pr := self.selected_pr()):
             targets = [pr]
+        if (targets := await self._to_review(targets)) is None:
+            return
+        self._marked.clear()
+        self.refresh_bindings()
+        await self._take(await self._review(targets))
+
+    @work(group="keys")
+    async def review_asking(self, pr: PR, text: str, quote: Quote | None) -> None:
+        """You asked about a PR never reviewed here: asking starts its review, as r does
+        (asking first if someone else is on it), and what you asked goes to its agent, which
+        answers it as it reviews."""
+        if not (targets := await self._to_review([pr], asking=True)):
+            return
+        if started := await self._review(targets):
+            if await self.session.write(pr, text, quote=quote):
+                self.session.sent(pr, text)
+            await self._take(started)
+
+    async def _to_review(self, targets: list[PR], *, asking: bool = False) -> list[PR] | None:
+        """The PRs to review: the open ones, and those someone else is on, or reviewed
+        already, only if you say so. None if you said no."""
         if gone := [pr for pr in targets if pr.gh_state != GHState.OPEN]:
             self.notify(f"{_which(gone)}: merged or closed, nothing to review")
             targets = [pr for pr in targets if pr.gh_state == GHState.OPEN]
         taken = [pr for pr in targets if pr.others_on_it]
-        if taken and not await self.app.push_screen_wait(_review_anyway(taken)):
-            return
+        if taken and not await self.app.push_screen_wait(_review_anyway(taken, asking=asking)):
+            return None
         done = [pr for pr in targets if await self._reviewed(pr)]
         if done and not await self.app.push_screen_wait(_review_again(done)):
-            return
-        self._marked.clear()
-        self.refresh_bindings()
+            return None
+        return targets
+
+    async def _review(self, targets: list[PR]) -> list[PR]:
+        """Have the lead plan the PRs' reviews together (a few seconds), and start them;
+        meanwhile they show as reviewing. Returns those that started."""
         if not targets:
-            return
+            return []
         plural = "s" if len(targets) != 1 else ""
         self.notify(f"Planning {len(targets)} review{plural}")
-        # The lead plans them together (a few seconds), then they start. Meanwhile they
-        # show as reviewing; you're assigned the ones that started.
         planned = await self.purr_app.try_request(PlanReviews(prs=[pr.ref for pr in targets]))
         if planned is None:
-            return
+            return []
         for error in planned.errors.values():
             self.notify(error, severity="warning")
-        await self._take([pr for pr in targets if pr.ref in planned.started])
+        return [pr for pr in targets if pr.ref in planned.started]
 
     async def _reviewed(self, pr: PR) -> bool:
         """Whether the PR's latest review finished: r starts it over."""
@@ -195,39 +286,123 @@ class PRKeys(PurrView):
         await self.purr_app.try_request(StopAgent(pr=pr.ref))
 
     async def _take(self, prs: list[PR]) -> None:
-        """Taking PRs from the pool: assign yourself, so teammates see they're taken."""
+        """Taking PRs from the pool, once their review started: assign yourself, so
+        teammates see they're taken."""
         for pr in prs:
             if pr.assigned_to_me:
                 continue
             await self.purr_app.try_request(AssignMe(pr=pr.ref))
 
-    # -- What's proposed, and what the agent asks ----------------------------------
+    # -- Your decisions' keys: a and x take two presses ------------------------------
 
-    def _asking(self) -> SessionState | None:
-        """The shown PR's session, if its agent is waiting on a permission answer."""
-        pr = self.selected_pr()
-        state = self.purr_app.sessions.get(str(pr.ref)) if pr else None
-        return state if state and state.ask else None
+    def action_approve(self) -> None:
+        """a, twice: what the decision box offers (SessionState.a_offers)."""
+        if pr := self.selected_pr():
+            self._press(pr, "a", self.session.state(pr).a_offers())
+
+    def action_dismiss(self) -> None:
+        """x, twice: dismiss what the box shows, or deny what the agent asks (x_offers)."""
+        if pr := self.selected_pr():
+            self._press(pr, "x", self.session.state(pr).x_offers(replies=bool(pr.replies)))
+
+    def action_merge(self) -> None:
+        """m: where the PR stands for merging; m again merges. Two steps already."""
+        if pr := self.selected_pr():
+            self.decide(pr, "merge", "")
+
+    def action_always(self) -> None:
+        """A: allow what the agent asks, from now on. It asks where first."""
+        if (pr := self.selected_pr()) and self.session.state(pr).ask:
+            self.decide(pr, "allow", "always")
+
+    def _press(self, pr: PR, key: str, offer: tuple[str, str]) -> None:
+        """a and x take two presses, so a stray one (a letter meant for the prompt, say)
+        does nothing. The first says in the box what the second does; any other key, or a
+        few seconds, takes it back. The second does it, if the box offers the same still."""
+        command, label = offer
+        if not command or pr.gh_state != GHState.OPEN:  # nothing to do now (the agent's at it)
+            self._disarm()
+            return
+        if self._armed == _Armed(key, command, str(pr.ref), self.purr_app.keys_pressed - 1):
+            self._disarm()
+            self.decide(pr, command, "")
+            return
+        self._disarm()
+        self._armed = _Armed(key, command, str(pr.ref), self.purr_app.keys_pressed)
+        self.session.state(pr).armed = f"{key} again: {label[:1].lower()}{label[1:]}"
+        self._arm_timer = self.set_timer(ARM_SECONDS, self._disarm)
+        self.purr_app.on_key_pressed = self._key_pressed
+        self.session.show_decision()
+
+    def _key_pressed(self, key: str) -> None:
+        """Any key but a second press of the one pressed takes it back (PurrApp.on_event)."""
+        armed = self._armed
+        if armed and (key != armed.key or self.purr_app.keys_pressed > armed.at + 1):
+            self._disarm()
+
+    def _disarm(self) -> None:
+        if (armed := self._armed) is None:
+            return
+        self._armed = None
+        if self._arm_timer:
+            self._arm_timer.stop()
+        self.purr_app.on_key_pressed = None
+        if state := self.purr_app.sessions.get(armed.ref):
+            state.armed = ""
+        if self.still_here():
+            self.session.show_decision()
+
+    # -- Your decisions: typed in the PR's prompt (/approve, /merge…), or their keys ---
 
     @work(group="keys")
-    async def action_approve(self) -> None:
-        if state := self._asking():
-            await self._answer(state, True)
+    async def decide(self, pr: PR, name: str, args: str) -> None:
+        """Do what you typed on ``pr`` (see purr.tui.commands.DECISIONS): what its decision
+        box offers, or your verdict whatever it offers (/approve, /close, /merge)."""
+        state = self.session.state(pr)
+        proposed = await self.purr_app.purr.store.pending_actions(pr.ref)
+        typed = _Typed(name, args, pr, state, proposed[0] if proposed else None)
+        if why := _not_now(typed):
+            self.notify(why, severity="warning")
             return
-        pr = self.selected_pr()
-        if not pr or (state := self.session.state(pr)).doing:
+        await self._DECISIONS[name](self, typed)
+
+    async def _approve(self, typed: "_Typed") -> None:
+        """Your approval, whatever's proposed: as the merge box asks (then it's checked
+        again), or as the agent proposes it, with its comment, unless you wrote your own;
+        else yours, and what it proposed is set aside (see ApprovePR)."""
+        pr, proposal = typed.pr, typed.proposal
+        approve = ApprovePR(pr=pr.ref, body=typed.args)
+        if can_approve(typed.state.merge):
+            await self._then_check(pr, typed.state, "Approving", approve)
+        elif proposal and proposal.kind == ActionKind.APPROVE and not typed.args:
+            await self._carry_out(pr, _posting(proposal))
+        else:
+            await self._carry_out(pr, _Post(approve, "Approving", "Approved"))
+
+    async def _close(self, typed: "_Typed") -> None:
+        """Close it without merging it, reviewed or not (one whose diff says it isn't worth a
+        review, say): as the agent proposes it, with its comment, unless you wrote your own;
+        else with yours, and what it proposed is set aside (see ClosePR)."""
+        pr, proposal = typed.pr, typed.proposal
+        if proposal and proposal.kind == ActionKind.CLOSE and not typed.args:
+            await self._carry_out(pr, _posting(proposal))
             return
-        if can_run_ci(state.merge):
-            await self._run_ci(pr, state)
-            return
-        if can_rebase(state.merge):
-            await self._rebase(pr, state)
-            return
-        if can_approve(state.merge):
-            await self._approve_to_merge(pr, state)
-            return
-        if not (post := await self._to_post(pr, state)):
-            return
+        close = ClosePR(pr=pr.ref, body=typed.args)
+        await self._carry_out(pr, _Post(close, "Closing", "Closed", moves_on=True))
+
+    async def _post_proposed(self, typed: "_Typed") -> None:
+        """/request-changes, /comment, /push, /open-pr: what the agent proposes, if that's
+        it. /comment, with nothing proposed, posts your comments on the diff."""
+        pr, proposal = typed.pr, typed.proposal
+        if proposal and POSTED_BY[proposal.kind] == typed.name:
+            await self._carry_out(pr, _posting(proposal))
+        elif typed.name == "comment" and not proposal and typed.state.mine:
+            await self._carry_out(pr, _Post(PostComments(pr=pr.ref), "Posting", "Posted"))
+        else:
+            self.notify(_not_proposed(typed), severity="warning")
+
+    async def _carry_out(self, pr: PR, post: "_Post") -> None:
+        """Post it (saying so meanwhile), then say it's done, and where."""
         async with self._doing(pr, post.doing):
             try:
                 posted = await self.purr_app.bus.request(post.job)
@@ -241,20 +416,6 @@ class PRKeys(PurrView):
         if posted.opened:  # the PR it came from may not be needed now: the agent says
             await self.session.write(pr, opened_request(PRRef.parse(posted.opened).number))
 
-    async def _to_post(self, pr: PR, state: SessionState) -> "_Post | None":
-        """What a does: the agent's proposal (a review, with your comments, a close or a
-        push), your comments on their own, or, waiting for your verdict alone (and its
-        review found no issues), approving the PR."""
-        store = self.purr_app.purr.store
-        if actions := await store.pending_actions(pr.ref):
-            kind = actions[0].kind
-            job = ApproveAction(action_id=actions[0].id)
-            doing, done = _DOING.get(kind, "Posting"), _DONE.get(kind, "Posted")
-            return _Post(job, doing, done, kind in _MOVES_ON)
-        if await store.draft_comments(pr.ref):
-            return _Post(PostComments(pr=pr.ref), "Posting", "Posted")
-        return _Post(ApprovePR(pr=pr.ref), "Approving", "Approved") if state.approves else None
-
     def _move_on(self, pr: PR, done: str) -> None:
         """You're done with ``pr`` for now (merged it, or requested changes): if you're still
         on it, the cursor goes on to what's next for you (RepoView.next_for_you), and
@@ -266,40 +427,50 @@ class PRKeys(PurrView):
             done += f" · next: #{next_pr.number}, {why}"
         self.notify(done)
 
-    @work(group="keys")
-    async def action_dismiss(self) -> None:
-        if state := self._asking():
-            await self._answer(state, False)
-            return
-        pr = self.selected_pr()
-        if pr is None or (state := self.session.state(pr)).doing:  # it's being done: too late
-            return
-        if state.merge:
-            state.merge = None  # the merge box goes: m asks again
+    async def _dismiss(self, typed: "_Typed") -> None:
+        """What the box shows goes: where the PR stands for merging (/merge asks again), the
+        agent's proposal (its commits, if it's a push), or replies (no reply's needed)."""
+        if typed.state.merge:
+            typed.state.merge = None
             self.working_changed()  # its mark stops spinning, if it waited on GitHub
             await self.session.refresh_status()
             return
-        if state.progress:  # the agent's at it: the box waits, and so does x
-            return
-        store = self.purr_app.purr.store
-        actions = await store.pending_actions(pr.ref)
         try:
-            if actions:
-                await self.purr_app.bus.request(DismissAction(action_id=actions[0].id))
-                if actions[0].kind == ActionKind.PUSH:
-                    self.notify("Dropped the agent's commits: the PR is as it is on GitHub")
-            elif (current := await store.get_pr(pr.ref)) and current.replies:
-                await self.purr_app.bus.request(DismissReplies(pr=pr.ref))  # no reply needed
+            await self._set_aside(typed)
         except PurrError as e:
             self.notify(str(e), severity="warning")
 
-    @work(group="keys")
-    async def action_always(self) -> None:
+    async def _set_aside(self, typed: "_Typed") -> None:
+        """The agent's proposal goes, or else the replies to you."""
+        pr, proposal = typed.pr, typed.proposal
+        current = await self.purr_app.purr.store.get_pr(pr.ref)
+        if proposal:
+            await self.purr_app.bus.request(DismissAction(action_id=proposal.id))
+            if proposal.kind == ActionKind.PUSH:
+                self.notify("Dropped the agent's commits: the PR is as it is on GitHub")
+        elif current and current.replies:
+            await self.purr_app.bus.request(DismissReplies(pr=pr.ref))  # no reply needed
+        else:
+            self.notify(f"Nothing to dismiss on #{pr.number}", severity="warning")
+
+    async def _allow(self, typed: "_Typed") -> None:
+        """What the agent asks: once; or, /allow always, from now on (in this repo or
+        everywhere: you choose)."""
+        if typed.args == "always":
+            await self._always(typed.state)
+        elif typed.args:
+            self.notify("Say /allow, or /allow always", severity="warning")
+        else:
+            await self._answer(typed.state, True)
+
+    async def _deny(self, typed: "_Typed") -> None:
+        await self._answer(typed.state, False)
+
+    async def _always(self, state: SessionState) -> None:
         """Allow what the agent asks, and from now on: in this repo or everywhere."""
-        state = self._asking()
-        if not state or not state.ask or not state.ask.rule:
+        if not (ask := state.ask) or not ask.rule:
+            self.notify("There's no rule to keep for this: /allow allows it once")
             return
-        ask = state.ask
         repo = PRRef.parse(ask.pr).repo
         scope = await self.app.push_screen_wait(AlwaysScreen(ask.rule, repo))
         if not scope:
@@ -317,16 +488,14 @@ class PRKeys(PurrView):
 
     # -- Merging -------------------------------------------------------------------
 
-    @work(group="keys")
-    async def action_merge(self) -> None:
-        """m: where the PR stands for merging; m again, with nothing blocking it: merge."""
-        pr = self.selected_pr()
-        if pr is None or (state := self.session.state(pr)).doing:
-            return
+    async def _merge(self, typed: "_Typed") -> None:
+        """/merge: where the PR stands for merging; /merge again, with nothing blocking it:
+        merge."""
+        pr, state = typed.pr, typed.state
         merging = state.merge is not None and not state.merge.blockers
         async with self._doing(pr, "Merging" if merging else "Looking at its checks and reviews"):
             try:
-                await (self._merge(pr, state) if merging else self._check_merge(pr, state))
+                await (self._merge_now(pr, state) if merging else self._check_merge(pr, state))
             except PurrError as e:
                 state.merge = None
                 self.notify(str(e), severity="warning")
@@ -343,28 +512,30 @@ class PRKeys(PurrView):
         """While the merge box waits on GitHub (a check still running, or whether it can be
         merged still being worked out), it stays current, shown or not: the app follows
         it, so moving on (another PR, another repo, home) leaves it going, and the PR's
-        mark in the list spins meanwhile. One per PR: if one's going (x, then m again), it
-        follows the new box."""
+        mark in the list spins meanwhile. One per PR: if one's going (/dismiss, then /merge
+        again), it follows the new box."""
         if state.following or not settling(state.merge):
             return
         state.following = True
         self.purr_app.run_worker(partial(self._keep_up, pr, state), group="merge-follow")
 
     async def _keep_up(self, pr: PR, state: SessionState) -> None:
-        """GitHub's asked again until it knows, or the box goes (x, merged, new commits)."""
+        """GitHub's asked again until it knows, or the box goes (/dismiss, merged, new
+        commits)."""
         try:
             while settling(asked := state.merge):
                 await asyncio.sleep(_recheck_in(asked))
-                if state.merge is asked:  # else it changed meanwhile (x, m): followed as is
+                if state.merge is asked:  # else it changed meanwhile: followed as is
                     await self._ask_again(pr, state, asked)
         finally:
-            state.following = False  # whatever ended it: m can follow it again
+            state.following = False  # whatever ended it: /merge can follow it again
             if self.still_here():  # not as Purr quits
                 self.working_changed()  # its mark in the list stops spinning
 
     async def _ask_again(self, pr: PR, state: SessionState, asked: MergeReadiness) -> None:
         """Where the PR stands now, in its merge box. If it's gone (closed, merged elsewhere),
-        so is the box: m asks again. If GitHub can't say just now, it's asked next time."""
+        so is the box: /merge asks again. If GitHub can't say just now, it's asked next
+        time."""
         try:
             fresh = await self.purr_app.bus.request(CheckMerge(pr=pr.ref))
         except NotFound:
@@ -372,31 +543,32 @@ class PRKeys(PurrView):
         except PurrError:
             return
         if state.merge is not asked:
-            return  # what GitHub said comes too late: m or x changed it meanwhile
+            return  # what GitHub said comes too late: it changed meanwhile (/merge, /dismiss)
         state.merge = fresh
         if self.session.shows(pr.ref):  # on another PR, only its mark in the list moves
             await self.session.refresh_status()
 
-    async def _run_ci(self, pr: PR, state: SessionState) -> None:
-        """a on the merge box, with workflows GitHub holds: approve them, and follow them
-        as they run."""
-        assert state.merge is not None
+    async def _run_ci(self, typed: "_Typed") -> None:
+        """On the merge box, with workflows GitHub holds: approve them, and follow them as
+        they run."""
+        pr, state = typed.pr, typed.state
+        if not can_run_ci(state.merge) or state.merge is None:
+            self.notify(_merge_first(typed), severity="warning")
+            return
         runs = [run.id for run in state.merge.check.waiting]
         await self._then_check(pr, state, "Starting CI", ApproveRuns(pr=pr.ref, runs=runs))
 
-    async def _rebase(self, pr: PR, state: SessionState) -> None:
-        """a on the merge box, with conflicts: ask the agent to rebase the PR, in its
+    async def _rebase(self, typed: "_Typed") -> None:
+        """On the merge box, with conflicts: ask the agent to rebase the PR, in its
         conversation, as if you'd written it. Its push comes back for you to approve; then
-        your approval, which was of the head before, and m."""
-        assert state.merge is not None
+        your approval, which was of the head before, and /merge."""
+        pr, state = typed.pr, typed.state
+        if not can_rebase(state.merge) or state.merge is None:
+            self.notify(_merge_first(typed), severity="warning")
+            return
         base = state.merge.check.base or pr.base or "its base"
         if await self.session.write(pr, rebase_request(base)):
             self.session.show_doing()
-
-    async def _approve_to_merge(self, pr: PR, state: SessionState) -> None:
-        """a on the merge box, which waits on your approval: approve the PR as it is
-        (reviewed or not), and see where it stands for merging now: m merges."""
-        await self._then_check(pr, state, "Approving", ApprovePR(pr=pr.ref))
 
     async def _then_check(self, pr: PR, state: SessionState, doing: str, job: Request) -> None:
         """Do ``job`` (saying ``doing`` meanwhile), then see where the PR stands for merging,
@@ -409,7 +581,7 @@ class PRKeys(PurrView):
                 self.notify(str(e), severity="error")
         self._follow_merge(pr, state)
 
-    async def _merge(self, pr: PR, state: SessionState) -> None:
+    async def _merge_now(self, pr: PR, state: SessionState) -> None:
         """Merge past what you saw, unless something new came up: then you see it again."""
         assert state.merge is not None
         request = MergePR(pr=pr.ref, seen=state.merge.concerns)
@@ -419,6 +591,23 @@ class PRKeys(PurrView):
             self._move_on(pr, f"Merged #{pr.number} into {pr.base or 'its base'}")
         else:
             self.notify("Something changed since you looked: see it again", severity="warning")
+
+    # What each decision does (they're listed, with their help, in
+    # purr.tui.commands.DECISIONS). A new one: its method here, and a line in each.
+    _DECISIONS = {
+        "approve": _approve,
+        "request-changes": _post_proposed,
+        "comment": _post_proposed,
+        "close": _close,
+        "merge": _merge,
+        "push": _post_proposed,
+        "open-pr": _post_proposed,
+        "rebase": _rebase,
+        "run-ci": _run_ci,
+        "dismiss": _dismiss,
+        "allow": _allow,
+        "deny": _deny,
+    }
 
     # -- Outside Purr --------------------------------------------------------------
 
