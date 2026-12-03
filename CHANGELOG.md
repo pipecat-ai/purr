@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.9.0] - 2026-12-03
+
+### Added
+
+- Asking the agent about a PR that wasn't reviewed starts its review, as `r`
+  does. The agent answers your question as soon as it reads it, then carries on
+  with the review.
+    - `/close` closes a PR without merging it, reviewed or not. Anything you
+      write after it goes on the PR as a comment saying why (`/close main has
+      the fix`). Use it on a PR whose diff shows it isn't worth a review.
+    - Every decision is also a command you can type in the PR's prompt:
+      `/approve`, `/request-changes`, `/comment`, `/push`, `/open-pr`, `/merge`,
+      `/rebase`, `/run-ci`, `/dismiss`, `/allow`, `/deny`. `/approve` takes a
+      comment (`/approve thanks!`). `/approve` and `/close` work whatever the
+      decision box shows, and set aside what the agent proposed.
+  (PR [#120](https://github.com/pipecat-ai/purr/pull/120))
+
+### Changed
+
+- `a` and `x` take two presses. The first says in the decision box what the
+  second does, and any other key cancels it, so a stray `a` or `x` does
+  nothing.
+  (PR [#120](https://github.com/pipecat-ai/purr/pull/120))
+
 ## [0.8.3] - 2026-12-03
 
 ### Fixed
