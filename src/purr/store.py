@@ -1194,11 +1194,14 @@ class Store:
         worktree_path: str | None = None,
         head_sha: str | None = None,
         plan: ReviewPlan | None = None,
+        session_id: str | None = None,
     ) -> Review:
+        """A review under way; ``session_id``: the Agent SDK session it's in, to resume it."""
         pr_id = await self._pr_id(ref)
         cursor = await self._db.execute(
-            "INSERT INTO reviews (pr_id, worktree_path, head_sha, status, started_at, plan)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO reviews"
+            " (pr_id, worktree_path, head_sha, status, started_at, plan, session_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 pr_id,
                 worktree_path,
@@ -1206,6 +1209,7 @@ class Store:
                 ReviewStatus.RUNNING,
                 _now(),
                 json.dumps(plan.to_dict()) if plan else None,
+                session_id,
             ),
         )
         await self._db.commit()
@@ -1216,13 +1220,6 @@ class Store:
         if row is None:
             raise KeyError(f"unknown review {review_id}")
         return _review(row)
-
-    async def set_review_session(self, review_id: int, session_id: str) -> None:
-        """Remember the Agent SDK session so the review can be resumed later."""
-        await self._db.execute(
-            "UPDATE reviews SET session_id = ? WHERE id = ?", (session_id, review_id)
-        )
-        await self._db.commit()
 
     async def set_review_tools(self, review_id: int, version: str) -> None:
         """The version of Purr's tools the review's agent knows now."""

@@ -93,11 +93,9 @@ async def test_set_state_of_unknown_pr_raises(store):
 
 async def test_review_lifecycle(store):
     pr = await store.upsert_pr(make_pr(1))
-    review = await store.start_review(pr.ref, worktree_path="/tmp/wt")
+    review = await store.start_review(pr.ref, worktree_path="/tmp/wt", session_id="session-123")
     assert review.status == ReviewStatus.RUNNING
     assert review.pr == pr.ref
-
-    await store.set_review_session(review.id, "session-123")
     assert [r.id for r in await store.interrupted_reviews()] == [review.id]
 
     finished = await store.finish_review(

@@ -572,8 +572,7 @@ async def test_conflicts_offer_the_agents_rebase(approved):
     readiness = await request(client, CheckMerge(pr=REF), timeout=5)
     assert "It has conflicts with main" in readiness.blockers
     assert not readiness.rebase  # never reviewed here: nobody to ask
-    review = await store.start_review(REF)
-    await store.set_review_session(review.id, "s1")
+    await store.start_review(REF, session_id="s1")
     assert (await request(client, CheckMerge(pr=REF), timeout=5)).rebase
     github.merge_checks[REF] = replace(conflicting, pushable=False)
     assert not (await request(client, CheckMerge(pr=REF), timeout=5)).rebase
