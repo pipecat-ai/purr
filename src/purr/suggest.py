@@ -100,8 +100,4 @@ class ClaudeSuggester:
         output = await structured(
             notes, instructions=INSTRUCTIONS, schema=SCHEMA, model=self._model, what="suggestion"
         )
-        return one_line(str(output.get("suggestion", "")))
-
-
-def one_line(text: str) -> str:
-    return " ".join(text.split())
+        return " ".join(str(output.get("suggestion", "")).split())

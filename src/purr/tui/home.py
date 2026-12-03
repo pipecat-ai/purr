@@ -41,7 +41,7 @@ def ago(timestamp: str | None) -> str:
     """'just now', '5 min ago', '3 h ago', '2 d ago'."""
     if not timestamp:
         return "-"
-    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    then = datetime.fromisoformat(timestamp)
     seconds = (datetime.now(UTC) - then).total_seconds()
     if seconds < 60:
         return "just now"

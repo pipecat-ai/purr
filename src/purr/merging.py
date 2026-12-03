@@ -23,10 +23,9 @@ def blockers(check: MergeCheck, approved_head: str | None, *, yours: bool = Fals
     found = []
     if not approved_head:
         found.append("Nobody has approved it" if yours else "You haven't approved it")
-    elif check.head_sha != approved_head and yours:
-        found.append("It has new commits since it was approved")
     elif check.head_sha != approved_head:
-        found.append("It has new commits since you approved it: approve again first")
+        since = "it was approved" if yours else "you approved it: approve again first"
+        found.append(f"It has new commits since {since}")
     if conflicts(check):
         found.append(f"It has conflicts with {check.base}")
     if check.merge_state == "DRAFT":

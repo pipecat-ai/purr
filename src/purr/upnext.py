@@ -277,5 +277,5 @@ def _short(folder: str) -> str:
 def _days_since(timestamp: str, now: datetime) -> float:
     if not timestamp:
         return 0.0
-    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    then = datetime.fromisoformat(timestamp)
     return max((now - then).total_seconds() / 86400, 0.0)

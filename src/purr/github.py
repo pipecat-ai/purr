@@ -165,10 +165,6 @@ class RemotePR:
             self.state == GHState.OPEN and not self.is_draft and self.author.lower() != me.lower()
         )
 
-    def in_pool(self, me: str) -> bool:
-        """Listed, and nobody is assigned."""
-        return self.listed(me) and not self.assignees
-
     def to_pr(self, me: str) -> PR:
         """As a stored PR; ``me`` is your login, to tell whether it's assigned to you, and
         whether it's yours."""
@@ -309,20 +305,15 @@ class _Search:
         return list(self.found.values())
 
 
-def _search_query(searches: Mapping[str, _Search]) -> tuple[str, dict[str, str | int | None]]:
-    """The query for the next page of each search, under the search's alias."""
-    declared = ", ".join(f"$q_{a}: String!, $c_{a}: String" for a in searches)
-    fields = " ".join(
-        f"{a}: search(query: $q_{a}, type: ISSUE, first: {_PAGE_SIZE}, after: $c_{a}) {{"
-        f" issueCount pageInfo {{ hasNextPage endCursor }}"
+def _search_query(alias: str, search: _Search) -> tuple[str, dict[str, str | int | None]]:
+    """The query for a search's next page, under its alias."""
+    fields = (
+        f"{alias}: search(query: $q_{alias}, type: ISSUE, first: {_PAGE_SIZE}, after: $c_{alias})"
+        f" {{ issueCount pageInfo {{ hasNextPage endCursor }}"
         f" nodes {{ ... on PullRequest {{ {_PR_FIELDS} }} }} }}"
-        for a in searches
     )
-    variables: dict[str, str | int | None] = {}
-    for alias, search in searches.items():
-        variables[f"q_{alias}"] = search.query
-        variables[f"c_{alias}"] = search.cursor
-    return f"query({declared}) {{ {fields} }}", variables
+    query = f"query($q_{alias}: String!, $c_{alias}: String) {{ {fields} }}"
+    return query, {f"q_{alias}": search.query, f"c_{alias}": search.cursor}
 
 
 def _pull_requests_query(
@@ -359,24 +350,16 @@ class GitHub:
         A partial failure (some fields errored) still returns the body; callers
         check ``errors`` per alias. Raises GitHubError when there's no usable body.
         """
-        args = [self._gh, "api", "graphql", "-f", f"query={query}"]
+        args = ["api", "graphql", "-f", f"query={query}"]
         for key, value in variables.items():
             if value is None:
                 continue
             args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-        except FileNotFoundError as e:
-            raise GitHubError(
-                f"GitHub CLI not found ({self._gh}); install it from cli.github.com"
-            ) from e
-        stdout, stderr = await process.communicate()
+        code, stdout, stderr = await self._run(args)
         try:
             body = json.loads(stdout)
         except json.JSONDecodeError:
-            message = stderr.decode().strip() or f"gh exited with {process.returncode}"
+            message = stderr.decode().strip() or f"gh exited with {code}"
             raise GitHubError(message) from None
         if not isinstance(body, dict) or body.get("data") is None:
             errors = body.get("errors", []) if isinstance(body, dict) else []
@@ -397,18 +380,24 @@ class GitHub:
 
     async def _raw(self, endpoint: str, accept: str) -> str:
         """What a REST endpoint answers, as text (``accept``: the kind)."""
-        args = [self._gh, "api", endpoint, "-H", f"Accept: {accept}"]
+        code, stdout, stderr = await self._run(["api", endpoint, "-H", f"Accept: {accept}"])
+        if code != 0:
+            message = stderr.decode(errors="replace").strip().removeprefix("gh: ")
+            raise GitHubError(message or f"gh exited with {code}")
+        return stdout.decode(errors="replace")
+
+    async def _run(self, args: list[str]) -> tuple[int, bytes, bytes]:
+        """Run ``gh`` with ``args``: how it exited, and what it wrote out and to errors."""
         try:
             process = await asyncio.create_subprocess_exec(
-                *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                self._gh, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
         except FileNotFoundError as e:
-            raise GitHubError(f"GitHub CLI not found ({self._gh})") from e
+            raise GitHubError(
+                f"GitHub CLI not found ({self._gh}); install it from cli.github.com"
+            ) from e
         stdout, stderr = await process.communicate()
-        if process.returncode != 0:
-            message = stderr.decode(errors="replace").strip().removeprefix("gh: ")
-            raise GitHubError(message or f"gh exited with {process.returncode}")
-        return stdout.decode(errors="replace")
+        return process.returncode or 0, stdout, stderr
 
     async def repo_name(self, name: str) -> str | None:
         """A repo's canonical ``owner/name``; None if it doesn't exist or you can't see it."""
@@ -471,7 +460,7 @@ class GitHub:
         )
 
     async def _search_all(
-        self, searches: dict[str, str], *, on_page: OnPage | None = None
+        self, searches: dict[str, str], *, on_page: OnPage
     ) -> dict[str, list[RemotePR]]:
         """Run several searches at once, following pages. Returns only searches that
         completed; one failing (a 502, say) leaves the others be. Raises GitHubError if
@@ -483,11 +472,11 @@ class GitHub:
             while found.more:
                 async with at_once:
                     prs = await self._next_page(alias, found)
-                if on_page and prs:
+                if prs:
                     await on_page(alias, prs)
 
         await asyncio.gather(*(search(alias, found) for alias, found in progress.items()))
-        if progress and all(found.error for found in progress.values()):
+        if all(found.error for found in progress.values()):
             raise GitHubError(next(iter(progress.values())).error)
         results = {alias: found.results() for alias, found in progress.items()}
         return {alias: prs for alias, prs in results.items() if prs is not None}
@@ -495,7 +484,7 @@ class GitHub:
     async def _next_page(self, alias: str, search: _Search) -> list[RemotePR]:
         """Fetch the next page of a search, in a request of its own; returns its PRs."""
         try:
-            body = await self.graphql(*_search_query({alias: search}))
+            body = await self.graphql(*_search_query(alias, search))
         except GitHubError as e:
             return search.add_page(None, str(e))
         if alias in _failed_aliases(body):
@@ -526,7 +515,7 @@ class GitHub:
 
     async def review_threads(self, ref: PRRef) -> list[dict]:
         """A PR's inline review threads, with their comments; ``by_user`` marks yours."""
-        pr = (await self._pull_requests([ref], _THREAD_FIELDS)).get(ref) or {}
+        pr = await self._pull_request(ref, _THREAD_FIELDS) or {}
         viewer = (await self.viewer_login()).lower()
         return [_thread(node, viewer) for node in _nodes(pr.get("reviewThreads"))]
 
@@ -540,20 +529,20 @@ class GitHub:
 
     async def merge_check(self, ref: PRRef) -> MergeCheck | None:
         """Where the PR stands for merging, now; None if GitHub doesn't show it."""
-        found = await self._pull_requests([ref], _merge_fields(ref.number))
-        return _merge_check(found[ref]) if ref in found else None
+        pr = await self._pull_request(ref, _merge_fields(ref.number))
+        return _merge_check(pr) if pr else None
 
     async def pr_head(self, ref: PRRef) -> PRHead | None:
         """Where the PR's commits live, now; None if GitHub doesn't show it."""
         fields = "headRefName headRefOid maintainerCanModify headRepository { nameWithOwner }"
-        found = (await self._pull_requests([ref], fields)).get(ref)
-        if found is None:
+        pr = await self._pull_request(ref, fields)
+        if pr is None:
             return None
         return PRHead(
-            repo=(found.get("headRepository") or {}).get("nameWithOwner"),
-            branch=found["headRefName"],
-            sha=found["headRefOid"],
-            maintainer_can_modify=bool(found.get("maintainerCanModify")),
+            repo=(pr.get("headRepository") or {}).get("nameWithOwner"),
+            branch=pr["headRefName"],
+            sha=pr["headRefOid"],
+            maintainer_can_modify=bool(pr.get("maintainerCanModify")),
         )
 
     async def standing(self, refs: Iterable[PRRef]) -> dict[PRRef, Standing]:
@@ -568,6 +557,10 @@ class GitHub:
             ref: Standing(replies_to(me, pr), verdict_of(me, pr), said_on(me, pr))
             for ref, pr in (await self._pull_requests(refs, fields)).items()
         }
+
+    async def _pull_request(self, ref: PRRef, fields: str) -> dict | None:
+        """``fields`` of one PR; None if it can't be read."""
+        return (await self._pull_requests([ref], fields)).get(ref)
 
     async def _pull_requests(
         self, refs: Iterable[PRRef], fields: str, *, batch_size: int = _DETAILS_BATCH
