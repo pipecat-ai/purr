@@ -513,7 +513,7 @@ class ReviewWorker(BaseWorker):
         if run.id:  # recorded
             entry = {"kind": "prompt", "text": text}
             await self._store.add_message(run.id, run.ref, entry, author="you")
-        return MessageSent(while_working=True)
+        return MessageSent()
 
     async def _write_new_turn(self, ref: PRRef, text: str, *, command: bool) -> MessageSent:
         """A new turn in the PR's session, with what you wrote. Unless it's a command, it sets

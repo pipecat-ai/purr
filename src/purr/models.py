@@ -78,7 +78,6 @@ class ActionStatus(StrEnum):
     APPROVED = "approved"
     DISMISSED = "dismissed"
     EXECUTED = "executed"
-    FAILED = "failed"
 
 
 _REF_RE = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
@@ -201,9 +200,7 @@ class PR:
 
 def changes_requested(pr: PR) -> bool:
     """Your own PR, and a reviewer requested changes on it as it is: your turn."""
-    verdict = pr.verdict
-    as_it_is = verdict is not None and verdict.head == pr.head_sha
-    return pr.authored and as_it_is and verdict.kind == ActionKind.REQUEST_CHANGES
+    return pr.authored and pr.verdict == Verdict(ActionKind.REQUEST_CHANGES, pr.head_sha)
 
 
 @dataclass(frozen=True)

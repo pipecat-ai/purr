@@ -13,7 +13,7 @@ from textual.strip import Strip
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
-from purr.models import PR, ActionKind, GHState, PRState
+from purr.models import PR, ActionKind, GHState, PRState, Verdict
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
 from purr.tui.overview import short_age
@@ -243,8 +243,7 @@ def waiting_on(pr: PR) -> str:
 
 def _open_with_verdict(pr: PR, kind: ActionKind) -> bool:
     """Done and still open, your verdict ``kind``, given on its current head."""
-    verdict = pr.verdict
-    as_it_is = verdict is not None and verdict.kind == kind and verdict.head == pr.head_sha
+    as_it_is = pr.verdict == Verdict(kind, pr.head_sha)
     return pr.state == PRState.DONE and pr.gh_state == GHState.OPEN and as_it_is
 
 

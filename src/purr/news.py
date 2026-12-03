@@ -11,7 +11,7 @@ A new kind of event, or of PR change: one entry in ``_EVENTS`` or ``_CHANGES``.
 
 from collections.abc import Callable
 
-from purr.models import PRChange, Severity
+from purr.models import Outcome, PRChange
 
 # How each kind of PR change reads as news; ``{by}`` is who did it (someone, if nobody
 # said). None: in the activity log, but not news.
@@ -37,7 +37,7 @@ def _change_news(data: dict) -> str | None:
 
 
 def _review_news(data: dict) -> str:
-    issues = sum(f.get("severity") == Severity.ISSUE for f in data.get("findings") or [])
+    issues = Outcome.of(data.get("findings") or []).issues
     plural = "s" if issues != 1 else ""
     return f"review: found {issues} issue{plural}" if issues else "review: nothing found"
 

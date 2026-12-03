@@ -98,7 +98,7 @@ async def test_review_lifecycle(store):
     assert review.pr == pr.ref
     assert [r.id for r in await store.interrupted_reviews()] == [review.id]
 
-    finished = await store.finish_review(
+    await store.finish_review(
         review.id,
         summary="Looks good",
         findings=[
@@ -106,7 +106,8 @@ async def test_review_lifecycle(store):
             Finding(severity=Severity.NIT, text="Unused import"),
         ],
     )
-    assert finished.status == ReviewStatus.FINISHED
+    finished = await store.latest_review(pr.ref)
+    assert finished.id == review.id and finished.status == ReviewStatus.FINISHED
     assert finished.session_id == "session-123"
     assert finished.finished_at is not None
     assert await store.interrupted_reviews() == []
@@ -116,14 +117,13 @@ async def test_review_lifecycle(store):
         (Severity.ISSUE, "bus.py", 42),
         (Severity.NIT, None, None),
     ]
-    latest = await store.latest_review(pr.ref)
-    assert latest is not None and latest.id == review.id
 
 
 async def test_failed_review(store):
     pr = await store.upsert_pr(make_pr(1))
     review = await store.start_review(pr.ref)
-    failed = await store.fail_review(review.id, error="boom")
+    await store.fail_review(review.id, error="boom")
+    failed = await store.latest_review(review.pr)
     assert failed.status == ReviewStatus.FAILED
     assert failed.error == "boom"
 
@@ -153,7 +153,7 @@ async def test_pending_action_can_only_be_resolved_once(store):
         )
         is None
     )
-    assert await store.pending_actions() == []
+    assert await store.pending_actions(action.pr) == []
 
 
 async def test_where_a_pr_rests(store):

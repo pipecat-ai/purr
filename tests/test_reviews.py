@@ -267,7 +267,7 @@ async def test_one_review_at_a_time_per_pr(make):
         await s.client.request(StartReview(pr=REF))
     # What you write while it works goes to it, as in Claude Code; commands wait.
     sent = await s.client.request(SendMessage(pr=REF, text="why?"))
-    assert sent == MessageSent(while_working=True)
+    assert sent == MessageSent()
     with pytest.raises(Busy, match="still working"):
         await s.client.request(SendMessage(pr=REF, text="/compact"))
     s.agent.gate.set()
