@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.8.3] - 2026-12-03
+
+### Fixed
+
+- A PR Purr had reviewed for you stayed in Needs you after you unassigned
+  yourself or your review request was removed. Now, if you haven't commented or
+  reviewed on GitHub, it goes to Others reviewing (or back to the pool, if
+  nobody has it), and what the agent proposed is dismissed. The review stays.
+  (PR [#116](https://github.com/pipecat-ai/purr/pull/116))
+
+- Quitting Purr with a PR's diff open, right as the agent finished a turn on
+  it, could end with an error.
+  (PR [#117](https://github.com/pipecat-ai/purr/pull/117))
+
 ## [0.8.2] - 2026-12-02
 
 ### Fixed
