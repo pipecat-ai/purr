@@ -16,6 +16,7 @@ from purr.messages import (
     ApprovePR,
     AssignMe,
     CheckMerge,
+    ClosePR,
     DeleteGitHubComment,
     DismissAction,
     DropProposedComment,
@@ -317,6 +318,33 @@ async def test_closing_the_pr(setup):
     assert (await store.get_pr(REF)).gh_state == GHState.CLOSED  # done, right away
 
 
+async def test_closing_it_yourself(setup):
+    """/close: you close the PR, reviewed or not, saying why if you like. What the agent
+    proposed goes: closing it is your decision."""
+    store, writer, client, pending = setup
+    await store.start_run(REF, kind="message", review_id=None, session_id=None)
+    with pytest.raises(Busy, match="stop it first"):  # the agent's at work on it
+        await request(client, ClosePR(pr=REF), timeout=5)
+    await store.interrupt_runs()
+
+    posted = await request(client, ClosePR(pr=REF, body="Not needed: main has it."), timeout=5)
+    assert posted.url.endswith("#review-1") and writer.closed == [REF]
+    assert [(r["event"], r["body"]) for r in writer.reviews] == [
+        ("COMMENT", "Not needed: main has it.")
+    ]
+    assert (await store.get_pending_action(pending.id)).status == ActionStatus.DISMISSED
+    assert (await store.get_pr(REF)).gh_state == GHState.CLOSED
+    with pytest.raises(Invalid, match="closed already"):
+        await request(client, ClosePR(pr=REF), timeout=5)
+
+
+async def test_closing_it_with_nothing_to_say_only_closes_it(setup):
+    store, writer, client, pending = setup
+    posted = await request(client, ClosePR(pr=REF), timeout=5)
+    assert writer.reviews == [] and writer.closed == [REF]
+    assert posted.url == "https://github.com/pipecat-ai/pipecat/pull/2841"
+
+
 async def test_dismissing(setup):
     store, writer, client, pending = setup
     review = await store.start_review(REF)
@@ -353,20 +381,30 @@ async def test_only_a_verdict_makes_the_pr_done(setup):
     assert await store.resting_state(REF) == PRState.NEEDS_YOU
 
 
-async def test_approving_with_nothing_proposed(setup):
+async def test_approving_it_yourself(setup):
+    """/approve: you approve the PR, reviewed or not. What the agent proposed goes:
+    approving it is your decision."""
     store, writer, client, pending = setup
     review = await store.start_review(REF)
     await store.finish_review(review.id, summary="Fine", findings=[])
-    with pytest.raises(Busy, match="decide that first"):
+    await store.start_run(REF, kind="message", review_id=None, session_id=None)
+    with pytest.raises(Busy, match="stop it first"):  # the agent's at work on it
         await request(client, ApprovePR(pr=REF), timeout=5)
-    await request(client, DismissAction(action_id=pending.id), timeout=5)
+    await store.interrupt_runs()
 
     posted = await request(client, ApprovePR(pr=REF), timeout=5)
     assert posted.url.endswith("#review-1")
     assert writer.reviews[-1]["event"] == "APPROVE" and writer.reviews[-1]["body"] == "LGTM"
     assert writer.reviews[-1]["commit_id"] == "abc"
-    assert await store.approved_head(REF) == "abc"  # m can merge it
+    assert (await store.get_pending_action(pending.id)).status == ActionStatus.DISMISSED
+    assert await store.approved_head(REF) == "abc"  # /merge can merge it
     assert (await store.get_pr(REF)).state == PRState.DONE
+
+
+async def test_approving_with_what_you_say(setup):
+    store, writer, client, pending = setup
+    await request(client, ApprovePR(pr=REF, body="Nice one, thanks!"), timeout=5)
+    assert [(r["event"], r["body"]) for r in writer.reviews] == [("APPROVE", "Nice one, thanks!")]
 
 
 async def test_you_cant_approve_your_own_pr(setup):

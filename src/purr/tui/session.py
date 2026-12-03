@@ -45,6 +45,7 @@ from purr.models import (
 )
 from purr.review.skills import RepoSkill
 from purr.tui.commands import (
+    DECISION_NAMES,
     PURR_NAMES,
     Command,
     parse,
@@ -80,7 +81,8 @@ def number_style() -> str:
     return f"bold {palette().number}"
 
 
-# What a does to a proposal, by its kind, as ? and the Needs you note say it.
+# What a does to a proposal, by its kind, as ? and the Needs you note say it; and the
+# command it runs, the one you'd type to post it (see PRKeys.decide).
 A_DOES = {
     ActionKind.COMMENT: "Post comment",
     ActionKind.APPROVE: "Approve PR",
@@ -90,6 +92,16 @@ A_DOES = {
     ActionKind.CLOSE: "Close PR",
     ActionKind.NEW_PR: "Open PR",
 }
+POSTED_BY = {
+    ActionKind.COMMENT: "comment",
+    ActionKind.APPROVE: "approve",
+    ActionKind.REQUEST_CHANGES: "request-changes",
+    ActionKind.PUSH: "push",
+    ActionKind.MERGE: "merge",
+    ActionKind.CLOSE: "close",
+    ActionKind.NEW_PR: "open-pr",
+}
+_NOTHING = ("", "")  # a or x has nothing to do
 
 
 def needs_you_for(
@@ -140,30 +152,54 @@ class SessionState:
     suggested_at: int | None = None  # how far the transcript was when it was asked for
     doing: str = ""  # what you asked for that's under way (``Pushing``), till it's done
     doing_since: float = 0.0  # since when (monotonic)
+    armed: str = ""  # "a again: push", once a or x is pressed, till it's pressed again
 
     def suggested(self) -> str:
         """The suggestion, if it's still for where the conversation is."""
         return self.suggestion if self.suggested_at == len(self.entries or []) else ""
 
     def a_does(self) -> str:
-        """What a does now, as its key says it ("" for nothing): allow what the agent asks,
-        run the CI the merge box says GitHub holds, ask the agent to rebase the PR as it
-        offers, do what the agent proposes, or post your comments."""
+        """What a does now, as its key says it ("" for nothing)."""
+        return self.a_offers()[1]
+
+    def a_offers(self) -> tuple[str, str]:
+        """What a does now: the command it runs (PRKeys.decide), and how its key says it
+        (none for nothing): allow what the agent asks, run the CI the merge box says GitHub
+        holds, ask the agent to rebase the PR as it offers, do what the agent proposes, or
+        post your comments."""
         if self.ask:
-            return "Allow once"
+            return "allow", "Allow once"
         if self.doing or self.progress:  # being done, or the agent's still at it: wait
-            return ""
+            return _NOTHING
         if can_run_ci(self.merge):
-            return "Run CI"
+            return "run-ci", "Run CI"
         if can_rebase(self.merge):
-            return "Rebase"
+            return "rebase", "Rebase"
         if can_approve(self.merge):
-            return "Approve PR"
+            return "approve", "Approve PR"
         if self.actions:  # what the agent proposes (the oldest)
-            return A_DOES[self.actions[0].kind]
+            kind = self.actions[0].kind
+            return POSTED_BY[kind], A_DOES[kind]
         if self.mine:
-            return "Post comments"
-        return "Approve PR" if self.approves else ""
+            return "comment", "Post comments"
+        return ("approve", "Approve PR") if self.approves else _NOTHING
+
+    def x_offers(self, *, replies: bool) -> tuple[str, str]:
+        """What x does now, as a_offers says a's: deny what the agent asks, leave where
+        the PR stands for merging, dismiss what the agent proposes (its commits, for a
+        push), or say the replies to you need no answer."""
+        if self.ask:
+            return "deny", "Deny"
+        if self.doing:
+            return _NOTHING
+        if self.merge:
+            return "dismiss", "Leave it"
+        if self.progress:
+            return _NOTHING
+        if self.actions:
+            push = self.actions[0].kind == ActionKind.PUSH
+            return "dismiss", "Drop the agent's commits" if push else "Dismiss"
+        return ("dismiss", "No reply needed") if replies else _NOTHING
 
     @property
     def approves(self) -> bool:
@@ -267,20 +303,29 @@ def _plan_note(plan: ReviewPlan) -> str:
     return line + (f". {plan.why}" if plan.why else "")
 
 
-def _decision(pr: PR, state: SessionState, *, typing: bool = False) -> Text | None:
+def _decision(pr: PR, state: SessionState, *, writing: bool = False) -> Text | None:
     """What waits on you, above the prompt, only when it's needed: the first of the
-    questions that has something.
+    questions that has something. Once a or x is pressed, it says what pressing it again
+    does (PRKeys._press).
 
-    The agent's question always shows: it can't go on till you answer, and what you type
-    may be the answer. The rest wait while you type (a and x type there, and sending sets
-    a proposal aside), while what you asked for is under way (the spinner says so), and
-    while the agent's at it (what it says next may change them), bar where the PR stands
-    for merging, which you asked for (m). They're back once that's over. Merged or closed,
-    nothing does: what was proposed is moot.
+    The agent's question always shows: it can't go on till you answer, and what you write
+    may be the answer. The rest wait while you write to the agent (a and x type there,
+    and sending sets a proposal aside), though not while you type a command (/approve:
+    it's what answers them), while what you asked for is under way (the spinner says so),
+    and while the agent's at it (what it says next may change them), bar where the PR
+    stands for merging, which you asked for (m). They're back once that's over. Merged or
+    closed, nothing does: what was proposed is moot.
     """
+    text = _question(pr, state, writing=writing)
+    if text is not None and state.armed:
+        text.append(f"\n{state.armed} · any other key cancels", style="bold reverse")
+    return text
+
+
+def _question(pr: PR, state: SessionState, *, writing: bool) -> Text | None:
     if state.ask:
         return _permission_question(pr, state)
-    if typing or state.doing or pr.gh_state != GHState.OPEN:
+    if writing or state.doing or pr.gh_state != GHState.OPEN:
         return None
     if state.progress:
         return _merge_question(pr, state)
@@ -387,13 +432,14 @@ def _verdict_question(pr: PR, state: SessionState) -> Text | None:
     if pr.state == PRState.NOT_REVIEWED:
         return Text.assemble(
             ("Not reviewed, and no verdict yet.", "bold"),
-            ("\n[a] approve PR", "bold"),
-            ("   with no review, or r has the agent review it", "dim"),
+            ("\n[a] approve PR   /close [why]", "bold"),
+            ("   with no review · r, or asking about it, has the agent review it", "dim"),
         )
-    if state.issues:
+    if state.issues:  # /approve still does, but against what the review found
         return Text.assemble(
             ("No verdict yet, and the review found issues.", "bold"),
-            ("\nAsk the agent to request changes, or to close it", "dim"),
+            ("\n/close [why]", "bold"),
+            ("   or ask the agent to request changes, or to close it", "dim"),
         )
     return Text.assemble(
         ("No verdict yet.", "bold"),
@@ -509,7 +555,7 @@ class PRSession(Vertical):
         self.query_one("#suggestions").display = False
         self.query_one(PromptArea).completer = self
         # While the merge box waits on GitHub (see settling), its spinners turn.
-        self._spinning = self.set_interval(SPIN_SECONDS, self._show_decision, pause=True)
+        self._spinning = self.set_interval(SPIN_SECONDS, self.show_decision, pause=True)
         self._suggested: list[Command] = []
         self._drawn: PRRef | None = None  # the PR whose transcript is on screen
         self._wrote = False  # anything in the transcript yet (for the blank lines)
@@ -541,7 +587,7 @@ class PRSession(Vertical):
     @on(TextArea.Changed, "#prompt")
     def _typed(self) -> None:
         self._suggest()
-        self._show_decision()
+        self.show_decision()
 
     def _suggest(self) -> None:
         box = self.query_one("#suggestions", OptionList)
@@ -576,7 +622,9 @@ class PRSession(Vertical):
         """Run one of Purr's commands; its output goes in the transcript, just for you."""
         assert self.pr
         self.query_one(RichLog).write(Text(f"\n> /{name} {args}".rstrip(), style="bold"))
-        if run := self._COMMAND_HANDLERS.get(name):
+        if name in DECISION_NAMES:  # in a worker of its own: posting takes seconds
+            self.purr_app.main.repo.decide(self.pr, name, args)
+        elif run := self._COMMAND_HANDLERS.get(name):
             await run(self, self.pr.ref, args)
 
     async def _help(self, ref: PRRef, args: str) -> None:
@@ -634,8 +682,9 @@ class PRSession(Vertical):
             return
         await self.purr_app.keep_theme(args)
 
-    # What runs each of Purr's commands (listed, with their help, in purr.tui.commands).
-    # A new command: its method here, and a line in this table.
+    # What runs each of Purr's commands (listed, with their help, in purr.tui.commands),
+    # bar your decisions (PRKeys.decide). A new command: its method here, and a line in
+    # this table.
     _COMMAND_HANDLERS = {
         "help": _help,
         "review": _review_again,
@@ -789,8 +838,11 @@ class PRSession(Vertical):
         self.pr = pr
         state = self.state()
         state.approved, state.mine, state.actions = approved, mine, actions
-        if state.head != pr.head_sha:  # new commits: where it stood for merging is moot
-            state.merge, state.head = None, pr.head_sha
+        # New commits: where it stood for merging is moot. Not the first time it's shown:
+        # m may have just asked GitHub, while this was reading the store.
+        if state.head and state.head != pr.head_sha:
+            state.merge = None
+        state.head = pr.head_sha
         state.verdict_due = _verdict_due(pr, review, actions)
         state.issues = outcome.found
         details = self.purr_app.details.get(pr)
@@ -799,18 +851,19 @@ class PRSession(Vertical):
         )
         self._show_working(state)
         self._suggest_next()
-        self._show_decision()
+        self.show_decision()
 
-    def _show_decision(self) -> None:
+    def show_decision(self) -> None:
         """The decision box, if something waits on you that's needed now (see _decision):
         again as you type, and as you go in and out of the prompt."""
         if not self.pr:
             return
         prompt = self.query_one(PromptArea)
-        typing = prompt.has_focus and bool(prompt.text.strip())
+        typed = prompt.text.strip()
+        writing = prompt.has_focus and bool(typed) and not typed.startswith("/")
         box = self.query_one("#pr-decision", Static)
         state = self.state()
-        if (decision := _decision(self.pr, state, typing=typing)) is not None:
+        if (decision := _decision(self.pr, state, writing=writing)) is not None:
             box.update(decision)
         box.display = decision is not None
         merge = state.merge if decision is not None and not state.ask else None
@@ -823,7 +876,7 @@ class PRSession(Vertical):
         if not self.pr:
             return
         self._show_working(self.state())
-        self._show_decision()
+        self.show_decision()
 
     def _show_working(self, state: SessionState) -> None:
         working = self.query_one(Working)
@@ -868,10 +921,10 @@ class PRSession(Vertical):
 
     def on_descendant_focus(self) -> None:
         self._suggest_next()
-        self._show_decision()
+        self.show_decision()
 
     def on_descendant_blur(self) -> None:
-        self._show_decision()
+        self.show_decision()
 
     def _suggest_next(self) -> None:
         """Show the suggestion for where the PR's conversation is, asking for one if
@@ -972,16 +1025,33 @@ class PRSession(Vertical):
         command = parse(text)
         if command and command[0] in PURR_NAMES:
             event.prompt.clear()
-            event.prompt.remember(text)
+            if command[0] not in DECISION_NAMES:  # ↑ then enter mustn't do it again
+                event.prompt.remember(text)
             try:
                 await self._command(*command)
             except PurrError as e:
                 self.notify(str(e), severity="warning")
             return
-        if await self.write(pr, text, quote=self._quoted(text)):
-            self.state(pr).quote = None
-            event.prompt.clear()
-            event.prompt.remember(text)
+        quote = self._quoted(text)
+        if not await self._talked(pr):  # asking starts its review (PRKeys.review_asking)
+            self.purr_app.main.repo.review_asking(pr, text, quote)
+        elif await self.write(pr, text, quote=quote):
+            self.sent(pr, text)
+
+    async def _talked(self, pr: PR) -> bool:
+        """It's been reviewed here: there's a conversation with its agent to write in."""
+        review = await self.purr_app.purr.store.latest_review(pr.ref)
+        return bool(review and review.session_id)
+
+    def sent(self, pr: PR, text: str) -> None:
+        """What you typed went to ``pr``'s agent: it leaves the prompt, unless you've written
+        something else there meanwhile (a review takes seconds to plan), and it's in the
+        prompt's history."""
+        self.state(pr).quote = None
+        prompt = self.query_one(PromptArea)
+        if prompt.text.strip() == text:
+            prompt.clear()
+        prompt.remember(text)
 
     async def write(self, pr: PR, text: str, *, quote: Quote | None = None) -> bool:
         """Send the PR's agent what you wrote (or what a wrote for you: a rebase), and show

@@ -4,10 +4,11 @@ import asyncio
 import gc
 import os
 import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from textual import work
+from textual import events, work
 from textual.app import App
 from textual.binding import Binding
 from textual.screen import ModalScreen
@@ -163,6 +164,8 @@ class PurrApp(App):
         self._cwd = cwd
         self.data_version = 0  # bumped whenever the store's data changes
         self.sessions: dict[str, SessionState] = {}  # per PR, see SessionState
+        self.keys_pressed = 0  # every key so far: a's second press is the very next (PRKeys)
+        self.on_key_pressed: Callable[[str], None] | None = None  # told of each key, first
         self.full_thinking = False  # the agents' reasoning in full, or a line per thought (t)
         self.details = DetailsCache()  # PR descriptions, files and CI
         self.repo_skills: dict[str, list[RepoSkill]] = {}  # for / commands, once per repo
@@ -214,6 +217,15 @@ class PurrApp(App):
         path = self.purr.config.config_dir / SETTINGS_FILE
         save_setting(path, "theme", name)
         self.notify(f"Theme: {name} (saved in {path})")
+
+    async def on_event(self, event: events.Event) -> None:
+        """Every key you press comes here first, wherever the focus is: counted, and told
+        to who asked (a or x pressed once: any other key takes it back)."""
+        if isinstance(event, events.Key) and not event.is_forwarded:
+            self.keys_pressed += 1
+            if self.on_key_pressed:
+                self.on_key_pressed(event.key)
+        await super().on_event(event)
 
     async def on_mount(self) -> None:
         """The splash, at once, and Purr starting behind it, in a worker: Textual draws

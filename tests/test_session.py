@@ -141,6 +141,50 @@ def test_a_says_what_it_does():
     assert state.a_does() == "Allow once"  # the agent's question comes first
 
 
+def test_a_and_x_run_the_commands_you_could_type():
+    """a and x are the keys for what you'd type (PRKeys.decide): which, the box says."""
+    state = SessionState(verdict_due=True)
+    assert state.a_offers() == ("approve", "Approve PR")
+    assert state.x_offers(replies=False) == ("", "")  # nothing to dismiss
+    assert state.x_offers(replies=True) == ("dismiss", "No reply needed")
+    for kind, command in {
+        ActionKind.COMMENT: "comment",
+        ActionKind.APPROVE: "approve",
+        ActionKind.REQUEST_CHANGES: "request-changes",
+        ActionKind.CLOSE: "close",
+        ActionKind.NEW_PR: "open-pr",
+        ActionKind.PUSH: "push",
+    }.items():
+        state.actions = [PendingAction("1", PRRef("a/b", 1), kind, "", "")]
+        assert state.a_offers()[0] == command
+    assert state.x_offers(replies=False) == ("dismiss", "Drop the agent's commits")
+    state.ask = PermissionRequest(
+        source="reviews", pr="a/b#1", request_id="r", tool="Bash", description="", reason=""
+    )
+    assert state.a_offers() == ("allow", "Allow once")
+    assert state.x_offers(replies=False) == ("deny", "Deny")
+
+
+def test_your_verdict_with_no_review_and_a_pressed_once():
+    """Not reviewed: approve it (a) or close it (/close, saying why). a pressed once says
+    what pressing it again does."""
+    from purr.models import PRState
+    from purr.tui.session import _decision
+
+    pr = PR("a/b", 1, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    state = SessionState(verdict_due=True)
+    assert _decision(pr, state).plain.splitlines()[1].startswith("[a] approve PR   /close [why]")
+    state.armed = "a again: approve PR"
+    assert _decision(pr, state).plain.splitlines()[-1] == (
+        "a again: approve PR · any other key cancels"
+    )
+    # Its review found issues: approving it would go against that, so a doesn't.
+    reviewed = replace(pr, state=PRState.NEEDS_YOU)
+    state = SessionState(verdict_due=True, issues=True)
+    assert _decision(reviewed, state).plain.splitlines()[1].startswith("/close [why]   or ask")
+    assert state.a_offers() == ("", "")
+
+
 def test_a_proposed_close_says_a_closes_it():
     from purr.tui.session import _decision
 

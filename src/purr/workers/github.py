@@ -30,6 +30,7 @@ from purr.messages import (
     ApproveRuns,
     AssignMe,
     CheckMerge,
+    ClosePR,
     CommentsChanged,
     DeleteGitHubComment,
     DismissAction,
@@ -557,19 +558,41 @@ class GitHubWorker(BaseWorker):
 
     @handles(ApprovePR)
     async def approve_pr(self, request: ApprovePR) -> Posted:
-        """Your verdict with nothing proposed: an approval, posted as an approved proposal
-        is (LGTM, at the PR's head), so the PR is done and can be merged."""
-        pr = await self._store.get_pr(request.pr)
-        if pr is None:
-            raise NotFound(f"Purr doesn't know {request.pr}")
+        """Your verdict, reviewed or not: an approval, posted as an approved proposal is
+        (what you say on it, or LGTM, at the PR's head), so the PR is done and can be
+        merged. What the agent proposed is dismissed: approving it is your decision."""
+        pr = await self._verdict_on(request.pr)
         if pr.authored:
             raise Invalid("GitHub doesn't let you approve your own PR")
-        if await self._store.pending_actions(pr.ref):
-            raise Busy("Something's proposed on it: decide that first")
         action = await self._store.add_pending_action(
-            pr.ref, kind=ActionKind.APPROVE, description="Approve"
+            pr.ref, kind=ActionKind.APPROVE, description="Approve", payload={"body": request.body}
         )
         return await self._approve(action.id)
+
+    @handles(ClosePR)
+    async def close_pr(self, request: ClosePR) -> Posted:
+        """Close the PR, reviewed or not: as an approved close proposal is (what you say on
+        it, as a comment, then the close). What the agent proposed is dismissed: closing it
+        is your decision."""
+        pr = await self._verdict_on(request.pr)
+        action = await self._store.add_pending_action(
+            pr.ref, kind=ActionKind.CLOSE, description="Close", payload={"body": request.body}
+        )
+        return await self._approve(action.id)
+
+    async def _verdict_on(self, ref: PRRef) -> PR:
+        """The PR, open, with the agent not at work on it, for your own verdict: what the
+        agent proposed on it is dismissed."""
+        pr = await self._store.get_pr(ref)
+        if pr is None:
+            raise NotFound(f"Purr doesn't know {ref}")
+        if pr.gh_state != GHState.OPEN:
+            raise Invalid(f"#{pr.number} is {pr.gh_state.value} already")
+        if await self._store.running(pr.ref):
+            raise Busy("The agent's at work on it: stop it first (esc)")
+        for action in await self._store.pending_actions(pr.ref):
+            await self._dismiss(action.id)
+        return pr
 
     async def _post(self, action: PendingAction) -> Posted:
         """Post an approved review, with your inline comments, as you."""

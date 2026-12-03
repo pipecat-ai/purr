@@ -48,18 +48,21 @@ To look around without starting reviews, run `purr --no-auto-review`.
 1. Pick a repo (`enter`, or its number). `+` adds another repo to watch, `-` stops
    watching one.
 2. Pick a PR. *Up next* lists a few PRs nobody has taken, and why.
-3. `r` reviews it. PRs assigned to you are reviewed without asking. A simple one needs no
-   review: `a` approves it as it is.
+3. `r` reviews it, and so does asking the agent about it (`enter`). PRs assigned to you
+   are reviewed without asking. A simple one needs no review: `a` approves it as it is,
+   and `/close` closes one that isn't worth a review.
 4. Read the review and the diff (`d`). Ask the agent anything (`enter`).
 5. Decide with the keys the box above the prompt shows: `a` posts the review, `x`
-   dismisses it. Once you've approved, `m` merges, with your git email for the repo (its
+   dismisses it. Press them twice: the first press says what the second does, and any
+   other key cancels it, so a stray one does nothing. Once you've approved, `m` merges, with your git email for the repo (its
    own `user.email`, or else your global one). The box hides while you type and while
    the agent works. Once you've merged a PR, closed it, or requested changes on it, the
    cursor goes on to the next PR to merge, or else the next that needs you.
 
 When a PR isn't needed (main already has the fix, or another PR does the same), the
 agent proposes closing it, with a comment saying why. `a` posts the comment and closes
-the PR. To close one yourself, ask the agent to.
+the PR. To close one yourself, type `/close` in the prompt, and add why after it if you
+like: `/close main has the fix`.
 
 When a PR can't be fixed on its own branch (its author is gone, say), ask the agent to
 open a new PR with its changes. It commits them on a new branch and proposes the PR. `a`
@@ -107,6 +110,11 @@ to *Needs you* if one requests changes.
 | Not reviewed | Approve the PR, with no review | |
 | The merge box (`m` again merges) | Run the CI that GitHub holds for approval, approve the PR if you haven't, or have the agent rebase a PR with conflicts | Close it |
 
+Press `a` and `x` twice. Each decision is also a command you can type in the prompt:
+`/approve`, `/request-changes`, `/close`, `/merge`, `/dismiss`, … (`/help` lists them).
+Typed, `/approve` and `/close` take a comment (`/approve thanks!`), and they work whatever
+the box shows: they're your verdict, so what the agent proposed is set aside.
+
 ## ⌨️ Keys
 
 The footer shows the keys for where you are. `?` lists all of them.
@@ -121,7 +129,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `r` | Review the PR |
 | `space` | Mark several PRs, then `r` reviews them all |
 | `s` | Skip a PR in *Up next* |
-| `a` / `x` / `A` | Accept / dismiss / always allow, as the box says |
+| `a` / `x` / `A` | Accept / dismiss / always allow, as the box says (press `a` and `x` twice) |
 | `m` | Merge: once to check, again to merge |
 | `d` | The diff |
 | `D` | The diff in your pager |
@@ -166,7 +174,7 @@ The mouse works too: scroll anything, and click a line in the diff (`shift`+clic
 | `tab` | Take the suggested question |
 | `↑` / `↓` | What you asked before on this PR |
 | `ctrl+r` | Search what you asked on any PR |
-| `/` | Commands: `/review`, `/model`, `/cost`, `/theme`, `/compact`, the repo's skills, …; `/help` lists them |
+| `/` | Commands: your decisions (`/approve`, `/close`, …), `/review`, `/model`, `/cost`, `/theme`, `/compact`, the repo's skills, …; `/help` lists them |
 | `esc` | Back to the PR's pane |
 
 ### Editing text
