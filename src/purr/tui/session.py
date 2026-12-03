@@ -52,6 +52,7 @@ from purr.tui.commands import (
     render_help,
     suggestions,
 )
+from purr.tui.editor import shown
 from purr.tui.entries import proposal_in, render_entry, short
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
@@ -251,10 +252,7 @@ def _not_reviewed(pr: PR) -> Text:
 def _worktree_note(worktree_path: str) -> str | None:
     """Where the review's worktree is (~/... for your home); None once it's removed."""
     path = Path(worktree_path)
-    if not path.exists():
-        return None
-    home = str(Path.home())
-    return "Worktree " + ("~" + str(path)[len(home) :] if str(path).startswith(home) else str(path))
+    return "Worktree " + shown(path) if path.exists() else None
 
 
 def _about(quote: Quote) -> str:
@@ -426,7 +424,7 @@ def _merge_question(pr: PR, state: SessionState) -> Text | None:
 def _merge_hint(pr: PR, state: SessionState) -> Text | None:
     """You approved it as it is (a reviewer did, if it's yours), and nothing else waits on
     you: it can be merged."""
-    if pr.gh_state != GHState.OPEN or not state.approved or state.approved != pr.head_sha:
+    if not state.approved or state.approved != pr.head_sha:
         return None
     return Text.assemble(
         ("It's approved." if pr.authored else "You approved it.", "bold"),
@@ -438,7 +436,6 @@ def _merge_hint(pr: PR, state: SessionState) -> Text | None:
 # What the decision box can ask, most pressing first; each says None when it has
 # nothing to ask. A new question: its function, and a line here.
 _QUESTIONS: list[Callable[[PR, SessionState], Text | None]] = [
-    _permission_question,
     _merge_question,
     _proposal_question,
     _comments_question,
@@ -680,7 +677,11 @@ class PRSession(Vertical):
         """Whether it's this PR in the pane still: the store's answers take a moment, and
         moving on meanwhile (another PR, another repo) shows another, or none. Quitting
         meanwhile takes the pane's widgets away."""
-        return self.app.is_running and self.pr is not None and self.pr.ref == pr.ref
+        return self.app.is_running and self.shows(pr.ref)
+
+    def shows(self, ref: PRRef | str) -> bool:
+        """Whether the pane shows this PR (``ref``, or as a string)."""
+        return self.pr is not None and str(self.pr.ref) == str(ref)
 
     def clear(self) -> None:
         """Show nothing, until the next PR is shown (another repo's is on its way)."""
@@ -898,7 +899,7 @@ class PRSession(Vertical):
         if state.suggested_at != at:
             return  # the conversation moved on meanwhile
         state.suggestion = suggestion.text
-        if self.pr and self.pr.ref == ref:
+        if self.shows(ref):
             self.query_one(PromptArea).suggest(state.suggested())
 
     def ask_about(self, quote: Quote) -> None:
@@ -985,10 +986,8 @@ class PRSession(Vertical):
     async def write(self, pr: PR, text: str, *, quote: Quote | None = None) -> bool:
         """Send the PR's agent what you wrote (or what a wrote for you: a rebase), and show
         it in the thread. Returns whether it went."""
-        try:
-            sent = await self.purr_app.bus.request(SendMessage(pr=pr.ref, text=text, quote=quote))
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        sent = await self.purr_app.try_request(SendMessage(pr=pr.ref, text=text, quote=quote))
+        if sent is None:
             return False
         # The PR you wrote to, even if you've gone on to another meanwhile (ctrl+n).
         self._on_its_way(pr)

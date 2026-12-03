@@ -14,7 +14,6 @@ from textual.widget import Widget
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import Option
 
-from purr.jobs import PurrError
 from purr.messages import FetchDetails, GetDiff, SkipUpNext
 from purr.models import PR, GHState, PRState, UpNext
 from purr.tui.diffview import DiffPane
@@ -43,7 +42,7 @@ from purr.tui.lists import (
 from purr.tui.merge_box import settling
 from purr.tui.pr_keys import PRKeys
 from purr.tui.rows import Row
-from purr.tui.session import PRSession, SessionState, needs_you_for, outcome_mark
+from purr.tui.session import PRSession, needs_you_for, outcome_mark
 from purr.tui.theme import palette
 from purr.tui.working import FRAME_SECONDS, FRAMES
 
@@ -260,15 +259,17 @@ class RepoView(PRKeys):
         self.refresh_bindings()  # in the PR's pane, esc stops the agent, or doesn't
         spinning = {key for key in self._prs if self._working(key)}
         changed, self._spinning = spinning ^ self._spinning, spinning
-        prs = self.query_one(PRList)
-        for key in changed & self._prs.keys():
-            prs.redraw_option(key, self._prompt(self._prs[key]))
+        self._redraw(changed)
         self._spinner.resume() if spinning else self._spinner.pause()
 
     def _spin(self) -> None:
         self._frame += 1
+        self._redraw(self._spinning)
+
+    def _redraw(self, keys: set[str]) -> None:
+        """These PRs' rows again, those in the list."""
         prs = self.query_one(PRList)
-        for key in self._spinning & self._prs.keys():
+        for key in keys & self._prs.keys():
             prs.redraw_option(key, self._prompt(self._prs[key]))
 
     def _prompt(self, pr: PR) -> Row:
@@ -403,12 +404,11 @@ class RepoView(PRKeys):
         if not self.app.is_running:
             return  # Purr quit meanwhile: the PR's pane is gone
         for pr in prs:
-            state = self.purr_app.sessions.setdefault(str(pr.ref), SessionState())
+            state = self.session.state(pr)
             changed = self.purr_app.details.put(pr, fetched.get(str(pr.ref)))
             changed = changed or state.details_error != error
             state.details_error = error
-            shown = self.session.pr
-            if changed and shown and shown.ref == pr.ref:
+            if changed and self.session.shows(pr.ref):
                 await self.session.details_changed()
 
     async def _fetch_diff(self, pr: PR) -> str | None:
@@ -463,10 +463,7 @@ class RepoView(PRKeys):
         after = listed[listed.index(str(pr.ref)) + 1 :]
         self._up_next.pop(str(pr.ref), None)
         self._list(at=after[0] if after else None)
-        try:
-            await self.purr_app.bus.request(SkipUpNext(pr=pr.ref))
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        await self.purr_app.try_request(SkipUpNext(pr=pr.ref))
 
     def action_open(self) -> None:
         """The PR on GitHub, in your browser (o): the selected one, or the one shown."""
@@ -502,6 +499,7 @@ class RepoView(PRKeys):
         search.display = bool(text) or search.has_focus
         self.refresh_bindings()  # esc: clear the search, or home
 
+    @on(Input.Submitted, "#search")
     def _leave_search(self) -> None:
         """Back to the list. The search stays, shown above it, until you clear it."""
         self._set_search(self._search.strip())
@@ -517,10 +515,6 @@ class RepoView(PRKeys):
     def _searching(self, event: Input.Changed) -> None:
         self._set_search(event.value)
         self._list()
-
-    @on(Input.Submitted, "#search")
-    def _searched(self) -> None:
-        self._leave_search()
 
     def action_clear_search(self) -> None:
         """esc with a search on, from the list or the PR's pane: it goes, and the list
@@ -593,8 +587,7 @@ class RepoView(PRKeys):
     def action_unmark(self) -> None:
         """esc (or ctrl+g) with PRs marked: none are."""
         self._marked.clear()
-        self._list()
-        self.refresh_bindings()
+        self._list()  # and the keys again
 
     def action_mark(self) -> None:
         pr = self.selected_pr()
@@ -602,9 +595,8 @@ class RepoView(PRKeys):
             return
         self._marked ^= {str(pr.ref)}
         self.refresh_bindings()  # esc: unmark, while some are
-        prs = self.query_one(PRList)
-        prs.redraw_option(str(pr.ref), self._prompt(pr))
-        prs.action_cursor_down()  # it stops at the last PR
+        self._redraw({str(pr.ref)})
+        self.query_one(PRList).action_cursor_down()  # it stops at the last PR
 
     # -- The diff, in the list's place --------------------------------------------------
 
@@ -662,6 +654,7 @@ class RepoView(PRKeys):
             return pane
         return None
 
+    @on(DiffPane.Closed)
     def close_diff(self) -> None:
         """The list and the PR's pane again, in place of the diff, the focus back where it
         was when the diff opened (the list, or the PR's pane)."""
@@ -680,15 +673,20 @@ class RepoView(PRKeys):
 
     def diff_changed(self, pr: str) -> None:
         """What's been said on a PR changed: its diff shows it, if it's the one shown."""
-        if self.diff_shown and self.diff.pr and str(self.diff.pr.ref) == pr:
+        if self._diff_of(pr):
             self.run_worker(self.diff.reload(), group="diff-comments")
 
     def commits_may_have_changed(self, pr: str) -> None:
         """The agent's done on a PR, and may have committed there: its diff is fetched again,
         next time; now, if it's the one shown."""
         self.purr_app.details.forget_diff(pr)
-        if self.diff_shown and self.diff.pr and str(self.diff.pr.ref) == pr:
-            self.run_worker(self._refetch_diff(self.diff.pr), group="diff-refetch")
+        if shown := self._diff_of(pr):
+            self.run_worker(self._refetch_diff(shown), group="diff-refetch")
+
+    def _diff_of(self, pr: str) -> PR | None:
+        """The PR whose diff is shown, if it's ``pr``."""
+        shown = self.diff.pr if self.diff_shown else None
+        return shown if shown and str(shown.ref) == pr else None
 
     async def _refetch_diff(self, shown: PR) -> None:
         pr = await self.purr_app.purr.store.get_pr(shown.ref) or shown  # pushed: a new head
@@ -696,10 +694,6 @@ class RepoView(PRKeys):
         diff, pane = self.purr_app.details.diff(pr), self._showing(pr)
         if error is None and diff and pane:
             await pane.update(pr, diff)
-
-    @on(DiffPane.Closed)
-    def _diff_closed(self) -> None:
-        self.close_diff()
 
     @on(DiffPane.Asked)
     def _asked(self, event: DiffPane.Asked) -> None:
@@ -763,10 +757,7 @@ class RepoView(PRKeys):
         if not self.session.display:  # the diff was zoomed: the PR's pane instead
             self.session.display = True
             self.diff.remove_class("-wide")
-        if not self._left_pane.display:
-            return  # it is already
         self._zoomed_from_left = not self.session.has_focus_within
         self._left_pane.display = False
         if self._zoomed_from_left:
             self.session.focus_transcript()
-        self.refresh_bindings()

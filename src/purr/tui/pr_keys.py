@@ -13,10 +13,9 @@ from typing import NamedTuple
 from textual import work
 
 from purr.claude import NO_CLAUDE_CODE, claude_cli
-from purr.jobs import NotFound, PurrError
+from purr.jobs import NotFound, PurrError, Request
 from purr.merging import working_out
 from purr.messages import (
-    REVIEW_WORKER,
     AnswerPermission,
     ApproveAction,
     ApprovePR,
@@ -169,10 +168,8 @@ class PRKeys(PurrView):
         self.notify(f"Planning {len(targets)} review{plural}")
         # The lead plans them together (a few seconds), then they start. Meanwhile they
         # show as reviewing; you're assigned the ones that started.
-        try:
-            planned = await self.purr_app.bus.request(PlanReviews(prs=[pr.ref for pr in targets]))
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        planned = await self.purr_app.try_request(PlanReviews(prs=[pr.ref for pr in targets]))
+        if planned is None:
             return
         for error in planned.errors.values():
             self.notify(error, severity="warning")
@@ -195,20 +192,14 @@ class PRKeys(PurrView):
         """Stop what the agent's doing on the PR in view (esc), as in Claude Code."""
         if not (pr := self.at_work()):
             return
-        try:
-            await self.purr_app.bus.request(StopAgent(pr=pr.ref))
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        await self.purr_app.try_request(StopAgent(pr=pr.ref))
 
     async def _take(self, prs: list[PR]) -> None:
         """Taking PRs from the pool: assign yourself, so teammates see they're taken."""
         for pr in prs:
             if pr.assigned_to_me:
                 continue
-            try:
-                await self.purr_app.bus.request(AssignMe(pr=pr.ref))
-            except PurrError as e:
-                self.notify(str(e), severity="warning")
+            await self.purr_app.try_request(AssignMe(pr=pr.ref))
 
     # -- What's proposed, and what the agent asks ----------------------------------
 
@@ -313,22 +304,16 @@ class PRKeys(PurrView):
         scope = await self.app.push_screen_wait(AlwaysScreen(ask.rule, repo))
         if not scope:
             return
-        try:
-            answer = AnswerPermission(request_id=ask.request_id, allow=True, remember=scope)
-            rule = (await self.purr_app.bus.request(answer)).rule
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        answer = AnswerPermission(request_id=ask.request_id, allow=True, remember=scope)
+        if (answered := await self.purr_app.try_request(answer)) is None:
             return
         where = f"in {repo}" if scope == "repo" else "everywhere"
-        self.notify(f"Allowed from now on, {where}: {rule}")
+        self.notify(f"Allowed from now on, {where}: {answered.rule}")
 
     async def _answer(self, state: SessionState, allow: bool) -> None:
         assert state.ask
-        try:
-            answer = AnswerPermission(request_id=state.ask.request_id, allow=allow)
-            await self.purr_app.bus.request(answer)
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        answer = AnswerPermission(request_id=state.ask.request_id, allow=allow)
+        await self.purr_app.try_request(answer)
 
     # -- Merging -------------------------------------------------------------------
 
@@ -389,8 +374,7 @@ class PRKeys(PurrView):
         if state.merge is not asked:
             return  # what GitHub said comes too late: m or x changed it meanwhile
         state.merge = fresh
-        shown = self.session.pr
-        if shown and shown.ref == pr.ref:  # on another PR, only its mark in the list moves
+        if self.session.shows(pr.ref):  # on another PR, only its mark in the list moves
             await self.session.refresh_status()
 
     async def _run_ci(self, pr: PR, state: SessionState) -> None:
@@ -398,13 +382,7 @@ class PRKeys(PurrView):
         as they run."""
         assert state.merge is not None
         runs = [run.id for run in state.merge.check.waiting]
-        async with self._doing(pr, "Starting CI"):
-            try:
-                await self.purr_app.bus.request(ApproveRuns(pr=pr.ref, runs=runs))
-                state.merge = await self.purr_app.bus.request(CheckMerge(pr=pr.ref))
-            except PurrError as e:
-                self.notify(str(e), severity="error")
-        self._follow_merge(pr, state)
+        await self._then_check(pr, state, "Starting CI", ApproveRuns(pr=pr.ref, runs=runs))
 
     async def _rebase(self, pr: PR, state: SessionState) -> None:
         """a on the merge box, with conflicts: ask the agent to rebase the PR, in its
@@ -418,9 +396,14 @@ class PRKeys(PurrView):
     async def _approve_to_merge(self, pr: PR, state: SessionState) -> None:
         """a on the merge box, which waits on your approval: approve the PR as it is
         (reviewed or not), and see where it stands for merging now: m merges."""
-        async with self._doing(pr, "Approving"):
+        await self._then_check(pr, state, "Approving", ApprovePR(pr=pr.ref))
+
+    async def _then_check(self, pr: PR, state: SessionState, doing: str, job: Request) -> None:
+        """Do ``job`` (saying ``doing`` meanwhile), then see where the PR stands for merging,
+        and follow it."""
+        async with self._doing(pr, doing):
             try:
-                await self.purr_app.bus.request(ApprovePR(pr=pr.ref))
+                await self.purr_app.bus.request(job)
                 state.merge = await self.purr_app.bus.request(CheckMerge(pr=pr.ref))
             except PurrError as e:
                 self.notify(str(e), severity="error")
@@ -447,16 +430,13 @@ class PRKeys(PurrView):
         if not review or not review.session_id or not review.worktree_path:
             self.notify("No session yet. Press r to review it first.")
             return
-        reviews = self.purr_app.purr.runner.get_worker(REVIEW_WORKER)
-        if reviews and pr.ref in getattr(reviews, "running", set()):
+        if pr.ref in self.purr_app.running_reviews():
             self.notify("The agent is still working on it. Open it once it's done.")
             return
         # Its worktree may have been removed (approved, say): it comes back as it was.
-        try:
-            worktree = (await self.purr_app.bus.request(GetWorktree(pr=pr.ref))).path
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        if (got := await self.purr_app.try_request(GetWorktree(pr=pr.ref))) is None:
             return
+        worktree = got.path
         if not (cli := claude_cli()):
             self.app.push_screen(NoticeScreen("There's no Claude Code to open.", NO_CLAUDE_CODE))
             return
@@ -480,11 +460,9 @@ class PRKeys(PurrView):
         pr = self.selected_pr()
         if not pr:
             return
-        try:
-            worktree = (await self.purr_app.bus.request(GetWorktree(pr=pr.ref))).path
-        except PurrError as e:
-            self.notify(str(e), severity="warning")
+        if (got := await self.purr_app.try_request(GetWorktree(pr=pr.ref))) is None:
             return
+        worktree = got.path
         banner = f"{pr.ref} at {pr.head_sha[:7]}, in {worktree}. Exit the shell to go back to Purr."
         env = {"PURR_PR": str(pr.ref)}
         await self.purr_app.run_outside([_shell()], worktree, env, banner=banner)
