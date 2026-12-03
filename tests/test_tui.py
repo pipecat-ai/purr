@@ -2749,6 +2749,34 @@ async def test_a_reload_the_store_answers_after_quitting_draws_nothing(tmp_path)
     await asyncio.gather(*reloads)  # no error: nothing drawn
 
 
+async def test_a_diff_fetched_again_after_quitting_shows_nowhere(tmp_path):
+    # The agent's turn ended with the PR's diff open, so it's fetched again. If Purr quits
+    # meanwhile, the diff's pane is gone when it comes: it leaves it be.
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(7)]
+    ref = PRRef("pipecat-ai/pipecat", 7)
+    github.diffs[ref] = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n"
+    answer = asyncio.Event()
+
+    async def held(pr):  # the diff, held till Purr's quit
+        await answer.wait()
+
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await pilot.press("1")
+        await until(pilot, lambda: pr_ids(app) == [str(ref)])
+        repo = app.main.repo
+        await pilot.press("d")
+        await until(pilot, lambda: repo.diff_shown and repo.diff.border_title == "Diff #7")
+        repo._fetch_diff = held
+        refetch = asyncio.create_task(repo._refetch_diff(repo.diff.pr))
+        await pilot.pause(0.1)
+        assert not refetch.done()
+    answer.set()
+    await refetch  # no error: nothing shown
+
+
 async def test_the_diff_follows_what_the_agent_commits(tmp_path):
     from purr.git import Local
     from purr.messages import SendMessage
