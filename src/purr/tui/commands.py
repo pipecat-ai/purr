@@ -58,7 +58,7 @@ def suggestions(text: str, skills: list[RepoSkill]) -> list[Command]:
     everything = [
         *PURR_COMMANDS,
         *CLAUDE_CODE_COMMANDS,
-        *(Command(s.name, "", s.description) for s in skills),
+        *_skill_commands(skills),
     ]
     starts = [c for c in everything if c.name.lower().startswith(typed)]
     # pipecat:prose-review comes up for /prose too, once there's enough to go on.
@@ -66,6 +66,11 @@ def suggestions(text: str, skills: list[RepoSkill]) -> list[Command]:
         c for c in everything if c not in starts and len(typed) >= 3 and typed in c.name.lower()
     ]
     return starts + inside
+
+
+def _skill_commands(skills: list[RepoSkill]) -> list[Command]:
+    """The repo's skills, as commands."""
+    return [Command(s.name, "", s.description) for s in skills]
 
 
 def render_help(skills: list[RepoSkill]) -> RenderableType:
@@ -88,7 +93,7 @@ def render_help(skills: list[RepoSkill]) -> RenderableType:
     if skills:
         parts += [
             Text("\nThe repo's skills", style="bold magenta"),
-            table([Command(s.name, "", s.description) for s in skills]),
+            table(_skill_commands(skills)),
         ]
     parts.append(
         Text(

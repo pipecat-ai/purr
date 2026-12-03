@@ -99,8 +99,6 @@ class PromptArea(EmacsArea):
             event.stop()
             event.prevent_default()
             self.action_send() if event.key == "enter" else self.action_newline()
-            return
-        await super()._on_key(event)
 
     def action_send(self) -> None:
         """What's written goes; or, after a backslash, a new line (as in Claude Code)."""

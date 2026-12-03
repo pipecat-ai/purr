@@ -203,15 +203,21 @@ class PRList(GroupedList):
 
 def group(pr: PR) -> str:
     """Where a PR goes in the list: done, once merged or closed (whatever waited on you);
-    else its review state; or, done, "to merge" if you approved it as it is (a reviewer
-    did, if it's yours), "waiting" if you requested changes on it as it is (if it's yours,
-    till a reviewer approves it); or, not reviewed, "requested" if it asks for your
-    review, "others" if someone else took it."""
+    else its review state, or:
+
+    - Done, "to merge" if you approved it as it is (a reviewer did, if it's yours):
+      merging's next (m), by you or not.
+    - Done, "waiting" if it's someone else's turn: you requested changes on it as it is
+      (its author's; new commits or a reply bring it back to you), or it's yours and not
+      approved as it is (its reviewers').
+    - Not reviewed, "requested" if it asks for your review, "others" if someone else took
+      it.
+    """
     if pr.gh_state != GHState.OPEN:
         return PRState.DONE
-    if to_merge(pr):
+    if pr.state == PRState.DONE and _as_it_is(pr, ActionKind.APPROVE):
         return TO_MERGE
-    if waiting(pr):
+    if pr.state == PRState.DONE and (pr.authored or _as_it_is(pr, ActionKind.REQUEST_CHANGES)):
         return WAITING
     if pr.state == PRState.NOT_REVIEWED and pr.requested_from_me and not pr.assigned_to_me:
         return REQUESTED
@@ -220,31 +226,14 @@ def group(pr: PR) -> str:
     return pr.state
 
 
-def to_merge(pr: PR) -> bool:
-    """You approved it as it is (a reviewer did, if it's yours), and it's open: merging's
-    next (m), by you or not."""
-    return _open_with_verdict(pr, ActionKind.APPROVE)
-
-
-def waiting(pr: PR) -> bool:
-    """It's someone else's turn. You requested changes on it as it is, and it's open: its
-    author's; new commits or a reply bring it back to you. Or it's yours, done, and not
-    approved as it is: its reviewers'."""
-    if pr.authored:
-        open_done = pr.state == PRState.DONE and pr.gh_state == GHState.OPEN
-        return open_done and not to_merge(pr)
-    return _open_with_verdict(pr, ActionKind.REQUEST_CHANGES)
-
-
 def waiting_on(pr: PR) -> str:
     """Whose turn it is, for a PR in Waiting."""
     return "on review" if pr.authored else "on author"
 
 
-def _open_with_verdict(pr: PR, kind: ActionKind) -> bool:
-    """Done and still open, your verdict ``kind``, given on its current head."""
-    as_it_is = pr.verdict == Verdict(kind, pr.head_sha)
-    return pr.state == PRState.DONE and pr.gh_state == GHState.OPEN and as_it_is
+def _as_it_is(pr: PR, kind: ActionKind) -> bool:
+    """Its verdict (yours; on your own PR, its reviewers') is ``kind``, on its head."""
+    return pr.verdict == Verdict(kind, pr.head_sha)
 
 
 def _assignees(pr: PR) -> Text:
@@ -261,7 +250,7 @@ def _assignees(pr: PR) -> Text:
 GAP = 3  # spaces between the number, title, assignees and author
 
 
-def _row(*cells: Text, number_width: int = 5) -> Row:
+def _row(*cells: Text, number_width: int) -> Row:
     """A PR list row: mark, number, title, assignees, author, opened (on the right edge).
 
     ``number_width`` is the widest PR number's in the list (``#6934`` is 5). The title
@@ -290,7 +279,7 @@ def pr_columns(number_width: int) -> Row:
     return _row(*(Text(h, style="dim") for h in headings), number_width=number_width)
 
 
-def blank(lines: int = 1) -> list[Option]:
+def blank(lines: int) -> list[Option]:
     """Empty lines in a list, which the cursor skips."""
     return [Option(" ", disabled=True) for _ in range(lines)]
 
