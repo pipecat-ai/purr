@@ -401,7 +401,7 @@ class GitHubWorker(BaseWorker):
         any went back."""
         read = self._letting_go - (self._replies_due or set())
         self._letting_go -= read
-        let_go = [ref for ref in sorted(read, key=str) if await self._not_yours(ref)]
+        let_go = [ref for ref in read if await self._not_yours(ref)]
         for ref in let_go:
             for action in await self._store.pending_actions(ref):
                 await self._dismiss(action.id)
@@ -410,14 +410,14 @@ class GitHubWorker(BaseWorker):
 
     async def _not_yours(self, ref: PRRef) -> bool:
         """Purr's review of it still waits on you, it still doesn't ask for you, and you had
-        no part in it: nothing said on GitHub, nothing posted through Purr, no agent at it."""
+        no part in it on GitHub (nothing said, no verdict), nor has an agent now."""
         pr = await self._store.get_pr(ref)
         if pr is None or pr.state != PRState.NEEDS_YOU or pr.requested_from_me:
             return False
         said = any(remark.yours for remark in self._said.get(ref, []))
-        if pr.assigned_to_me or pr.involved or pr.verdict or pr.replies or said:
+        if pr.assigned_to_me or pr.verdict or said:
             return False
-        return not (await self._store.acted(ref) or await self._store.running(ref))
+        return not await self._store.running(ref)
 
     async def _needs_you_if_replied(self, pr: PR) -> None:
         """A PR with replies to you needs you; once none are left, it settles back."""

@@ -258,12 +258,10 @@ def _plan_found_again(
 def _let_go(old: PR, new: PR) -> bool:
     """Purr's review of it waits on you, and it asked for you (your review requested, or
     assigned to you) but no longer does: if you haven't taken part on GitHub, it isn't
-    yours now. Whether you have, the searches tell late; the PR itself, read after, tells
-    for sure."""
+    yours now. Whether you have, the searches tell late: the GitHub worker reads the PR."""
     asked = old.requested_from_me or old.assigned_to_me
     asks = new.requested_from_me or new.assigned_to_me
-    waiting = old.state == PRState.NEEDS_YOU and not new.authored
-    return asked and not asks and waiting and not new.involved
+    return asked and not asks and old.state == PRState.NEEDS_YOU and not new.authored
 
 
 def _plan_gone(plan: SyncPlan, old: PR, status: PRStatus | None, *, me: str, watched: bool) -> None:
