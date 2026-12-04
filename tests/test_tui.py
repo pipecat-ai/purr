@@ -61,6 +61,14 @@ def home(app: PurrApp) -> bool:
     return isinstance(app.screen, MainScreen) and app.location is None
 
 
+async def open_repo(pilot, app: PurrApp) -> None:
+    """enter, once the repo list has the focus (it takes it once there's a repo): the repo
+    highlighted opens, the first unless another was selected."""
+    repos = app.main.repos.query_one(OptionList)
+    await until(pilot, lambda: repos.has_focus and repos.highlighted is not None)
+    await pilot.press("enter")
+
+
 def in_repo(app: PurrApp, repo: str | None = None) -> bool:
     return (
         isinstance(app.screen, MainScreen)
@@ -97,8 +105,8 @@ async def test_repos_navigation_and_live_updates(tmp_path):
         await until(pilot, lambda: home(app))
         await until(pilot, lambda: app.repo_names == ["pipecat-ai/pipecat", "daily-co/daily-x"])
 
-        # 1 opens pipecat; its PRs arrive with the first poll.
-        await pilot.press("1")
+        # enter opens pipecat (the first); its PRs arrive with the first poll.
+        await open_repo(pilot, app)
         await until(pilot, lambda: in_repo(app))
         assert in_repo(app, "pipecat-ai/pipecat")
         await until(pilot, lambda: len(pr_ids(app)) == 2)
@@ -108,8 +116,8 @@ async def test_repos_navigation_and_live_updates(tmp_path):
         await app.purr.runner.get_worker("github").poll()
         await until(pilot, lambda: "pipecat-ai/pipecat#3" in pr_ids(app))
 
-        # Jumping between repos, back and forth with ctrl+o, and home.
-        await pilot.press("2")
+        # Between repos (ctrl+p finds one), back and forth with ctrl+o, and home.
+        await app.open_repo("daily-co/daily-x")
         await until(pilot, lambda: in_repo(app, "daily-co/daily-x"))
         await pilot.press("ctrl+o")
         await until(pilot, lambda: in_repo(app, "pipecat-ai/pipecat"))
@@ -197,7 +205,7 @@ async def test_a_repo_with_no_prs_says_so(tmp_path):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/tail"))
         await until(pilot, lambda: "pipecat-ai/tail" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         first = lambda: option_texts(app)[0].strip()  # noqa: E731
         await until(pilot, lambda: first() == "No open PRs in pipecat-ai/tail.")
 
@@ -300,7 +308,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
 
         # r reviews the selected PR and assigns you (it came from the pool). The list
@@ -513,7 +521,7 @@ async def test_alerts_and_the_switcher(tmp_path):
         alert = app.main.query_one("#alert")
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: app.repo_names == ["pipecat-ai/pipecat", "daily-co/daily-x"])
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: in_repo(app, "pipecat-ai/pipecat"))
 
         # The assigned PR elsewhere gets reviewed; that shows up as an alert here.
@@ -575,7 +583,7 @@ async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
         await until(pilot, lambda: "pipecat-ai/pipecat#1" in app.alerts)
         assert "pipecat#1 review: nothing found" in str(app.main.query_one("#alert").render())
         # In the repo, #2 (the newest) is selected; #1 is bold until you look at it.
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
 
         def bold(title: str) -> bool:
@@ -622,7 +630,7 @@ async def test_looking_at_a_pr_before_reviewing_it(tmp_path):
     async with app.run_test(size=(180, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 19)
 
         # Columns, and the PR someone else took in its own group, before the pool.
@@ -688,10 +696,10 @@ async def test_every_page_says_its_keys(tmp_path):
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
         home_keys = await keys("Home", "Everywhere")
-        assert "Watch repo" in home_keys and "Repo 1–9" in home_keys and "1–9" in home_keys
+        assert "Watch repo" in home_keys and "1–9" not in home_keys  # they answer the agent
         assert "Find" in home_keys and "News" in home_keys
 
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         list_keys = await keys("The PR list", "The repo", "Everywhere")
         assert "Mark" in list_keys and "Thinking" in list_keys  # hidden from its footer
@@ -732,7 +740,7 @@ async def test_the_mouse_scrolls_the_list_and_the_diff(tmp_path):
     async with app.run_test(size=(140, 40)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 79)
         repo = app.main.repo
 
@@ -790,7 +798,7 @@ async def test_the_list_stops_at_its_ends_and_shows_its_headings(tmp_path):
     async with app.run_test(size=(140, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 80)
         prs = app.main.repo.query_one("#prs")
         lines = prs._index_to_line
@@ -815,7 +823,7 @@ async def test_folding_a_group(tmp_path):
     async with app.run_test(size=(140, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         repo = app.main.repo
         prs = repo.query_one("#prs")
@@ -871,7 +879,7 @@ async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):
     async with app.run_test(size=(160, 40)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         log = app.main.repo.session.query_one("#transcript")
 
@@ -904,7 +912,7 @@ async def test_the_theme_setting(tmp_path, monkeypatch):
     async with nord.run_test(size=(120, 30)) as pilot:
         await nord.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in nord.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, nord)
         await until(pilot, lambda: nord.main.repo.selected_pr() is not None)
         row = nord.main.repo._prompt(nord.main.repo.selected_pr())
         number = row.cells[1]
@@ -917,7 +925,7 @@ async def test_esc_unmarks_marked_prs_first(tmp_path):
     async with app.run_test(size=(140, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         repo = app.main.repo
         await pilot.press("space", "space")
@@ -1040,7 +1048,7 @@ async def test_choosing_the_review_skill(tmp_path):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
 
         # Neither skill is clearly for reviewing PRs: the review asks, and waits.
@@ -1083,7 +1091,7 @@ async def test_always_allowing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[A] always" in decision(app))
@@ -1095,6 +1103,99 @@ async def test_always_allowing_from_the_keyboard(tmp_path):
         await pilot.press("r")
         await until(pilot, lambda: agent.answers == [True])
         assert agent.remembered == ["repo"]
+
+
+BASE = {
+    "question": "Rebase on main?",
+    "header": "Base",
+    "options": [{"label": "Yes"}, {"label": "No"}],
+}
+CHECKS = {
+    "question": "Which checks?",
+    "options": [{"label": "Unit"}, {"label": "Lint"}, {"label": "Types"}],
+    "multiSelect": True,
+}
+
+
+async def asked_questions(pilot, app: PurrApp) -> None:
+    """The PR's review starts, and its agent asks BASE, then CHECKS."""
+    await until(pilot, lambda: home(app))
+    await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+    await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+    await open_repo(pilot, app)
+    await until(pilot, lambda: len(pr_ids(app)) == 1)
+    await pilot.press("r")
+    await until(pilot, lambda: "Rebase on main?" in decision(app))
+
+
+async def test_answering_the_agents_questions(tmp_path):
+    """One at a time, in the prompt: a number picks that option (several, where it takes
+    several). The answers go to the agent once they're all in."""
+    app, github = make_app(tmp_path)
+    agent = app.purr.agent
+    agent.ask = ("AskUserQuestion", {"questions": [BASE, CHECKS]}, "")
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+
+    async with app.run_test(size=(140, 45)) as pilot:
+        await asked_questions(pilot, app)
+        assert "(1 of 2)" in decision(app) and "[a]" not in decision(app)
+        assert "⚠ The agent asks you something" in header(app)
+        await pilot.press("a", "a")  # nothing to allow: it's for you to answer
+        await pilot.pause()
+        assert agent.answers == []
+
+        await decide(pilot, app, "1")
+        await until(pilot, lambda: "Which checks?" in decision(app))
+        assert "(2 of 2)" in decision(app) and agent.answers == []  # not all in yet
+        await decide(pilot, app, "1 3")
+        await until(pilot, lambda: agent.given)
+        assert agent.given == [{"Rebase on main?": "Yes", "Which checks?": "Unit, Types"}]
+        await until(pilot, lambda: "Which checks?" not in decision(app))
+
+
+async def test_answering_the_agents_questions_by_their_numbers(tmp_path):
+    """An option's number chooses it (highlighted), and again answers with it; where it
+    takes several, each number ticks one (or unticks it), and a a answers with those
+    ticked. Any other key takes a choice back."""
+    app, github = make_app(tmp_path)
+    agent = app.purr.agent
+    agent.ask = ("AskUserQuestion", {"questions": [BASE, CHECKS]}, "")
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+
+    async with app.run_test(size=(140, 45)) as pilot:
+        await asked_questions(pilot, app)
+        assert "[1–2] answer" in decision(app)
+        await pilot.press("2", "1")  # 2 chooses No, then 1 Yes instead
+        assert "❯ 1. Yes" in decision(app) and "❯ 2" not in decision(app)
+        assert "1 again: answer “Yes”" in decision(app)
+        await pilot.press("9")  # no option 9, and it takes the 1 back
+        assert "again" not in decision(app) and "❯" not in decision(app)
+        assert "Which checks?" not in decision(app)
+        await pilot.press("1", "1")
+        await until(pilot, lambda: "Which checks?" in decision(app))
+        assert "[1–3] tick   [a] answer" in decision(app)
+
+        await pilot.press("1", "3", "2", "2")  # 2 ticked, then not
+        box = decision(app)
+        assert "✓ 1. Unit" in box and "✓ 3. Types" in box and "✓ 2" not in box
+        await pilot.press("a")
+        assert "a again: answer “Unit, Types”" in decision(app) and agent.given == []
+        await pilot.press("a")
+        await until(pilot, lambda: agent.given)
+        assert agent.given == [{"Rebase on main?": "Yes", "Which checks?": "Unit, Types"}]
+
+
+async def test_skipping_the_agents_questions(tmp_path):
+    app, github = make_app(tmp_path)
+    agent = app.purr.agent
+    agent.ask = ("AskUserQuestion", {"questions": [BASE]}, "")
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+
+    async with app.run_test(size=(140, 45)) as pilot:
+        await asked_questions(pilot, app)
+        await pilot.press("x", "x")
+        await until(pilot, lambda: agent.answers)
+        assert (agent.answers, agent.given) == ([False], [None])
 
 
 async def test_a_shell_in_the_worktree_and_claude_code(tmp_path, monkeypatch):
@@ -1114,7 +1215,7 @@ async def test_a_shell_in_the_worktree_and_claude_code(tmp_path, monkeypatch):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
 
         # ! works before any review: the worktree is made for it.
@@ -1208,7 +1309,7 @@ async def test_slash_commands(tmp_path):
         await until(pilot, lambda: home(app))
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -1316,7 +1417,7 @@ async def test_the_pr_pane_never_keeps_another_prs_transcript(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         session = app.main.repo.session
         # The list shows the PR it's on first: showing others by hand comes after.
@@ -1345,7 +1446,7 @@ async def test_each_step_in_the_transcript_stands_apart(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         session = app.main.repo.session
         await until(pilot, lambda: session.pr is not None and session._drawn is not None)
@@ -1377,7 +1478,7 @@ async def test_a_proposal_made_again_unchanged_shows_once_in_full(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         session = app.main.repo.session
         await until(pilot, lambda: session.pr is not None and session._drawn is not None)
@@ -1428,7 +1529,7 @@ async def test_a_review_at_work_keeps_moving(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         working = app.main.repo.session.query_one("#working")
 
@@ -1475,7 +1576,7 @@ async def test_esc_stops_the_agent_from_its_pane_and_r_asks_before_starting_over
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         working = app.main.repo.session.query_one("#working")
         await pilot.press("r")
@@ -1533,7 +1634,7 @@ async def test_r_moves_the_pr_to_reviewing_at_once(tmp_path):
     async with app.run_test(size=(140, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
 
         def listed(heading: str) -> bool:
@@ -1578,10 +1679,10 @@ async def test_up_next_in_the_list_the_pr_and_at_home(tmp_path):
     async with app.run_test(size=(160, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        # Its count of PRs up next: number, repo, needs you, to merge, reviewing, up next.
-        await until(pilot, lambda: option_texts_of(app.main.repos)[-1].split()[5] == "2")
+        # Its count of PRs up next: repo, needs you, to merge, reviewing, up next.
+        await until(pilot, lambda: option_texts_of(app.main.repos)[-1].split()[4] == "2")
 
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         await until(
             pilot,
@@ -1610,7 +1711,7 @@ async def test_a_poll_that_changes_little_redraws_only_what_changed(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         repo = app.main.repo
         options = repo.query_one(OptionList)
@@ -1642,7 +1743,7 @@ async def test_the_prs_pane_catches_up_with_a_cursor_moving_fast(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 8)
         repo = app.main.repo
         shown: list[int] = []
@@ -1676,7 +1777,7 @@ async def test_a_pane_update_that_wakes_after_quitting_does_nothing(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         repo = app.main.repo
         pr = repo.selected_pr()
@@ -1697,7 +1798,7 @@ async def test_the_latest_done_prs_come_before_the_pool(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 9)
         for number in range(1, 8):  # #7 finished last
             await app.purr.store.set_pr_state(PRRef("pipecat-ai/pipecat", number), PRState.DONE)
@@ -1735,7 +1836,7 @@ async def test_waiting_on_its_author_then_done_once_merged(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         store, repo = app.purr.store, app.main.repo
         one, two, three = (PRRef("pipecat-ai/pipecat", n) for n in (1, 2, 3))
@@ -1785,7 +1886,7 @@ async def test_selecting_text_in_the_pr_pane_copies_it(tmp_path, monkeypatch):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         session = app.main.repo.session
         await until(pilot, lambda: session.pr is not None and session._drawn is not None)
@@ -1825,7 +1926,7 @@ async def test_the_highlighted_prs_number_shows(tmp_path):
     async with app.run_test(size=(140, 30)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         prs = app.main.repo.query_one("#prs")
         await until(pilot, lambda: prs.has_focus)
@@ -1845,7 +1946,7 @@ async def test_the_agents_reasoning_is_a_line_per_thought(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         session = app.main.repo.session
         await until(pilot, lambda: session.pr is not None and session._drawn is not None)
@@ -1866,7 +1967,7 @@ async def test_writing_instead_of_approving_says_so_in_the_thread(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -1889,7 +1990,7 @@ async def test_the_decision_box_shows_only_when_its_needed(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -1951,7 +2052,7 @@ async def test_a_rebases_a_pr_with_conflicts(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -1989,7 +2090,7 @@ async def test_approving_and_merging_without_a_review(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         repo = app.main.repo
         repo.select(str(typo), repo=typo.repo)
@@ -2030,7 +2131,7 @@ async def test_asking_about_a_pr_never_reviewed_starts_its_review(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: "Not reviewed, and no verdict yet." in decision(app))
         agent.gate = asyncio.Event()  # the review holds, to read it as it reviews
         prompt = app.main.repo.session.query_one(PromptArea)
@@ -2054,7 +2155,7 @@ async def test_a_pressed_once_is_taken_back_after_a_few_seconds(tmp_path, monkey
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -2077,7 +2178,7 @@ async def test_close_closes_a_pr_with_no_review(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: "[a] approve PR   /close [why]" in decision(app))
         await decide(pilot, app, "/close main has it")
         await until(pilot, lambda: writer.closed == [PRRef("pipecat-ai/pipecat", 7)])
@@ -2100,7 +2201,7 @@ async def test_requests_for_your_review_and_replies_to_you(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         store = app.purr.store
         answered = PRRef("pipecat-ai/pipecat", 3)
@@ -2166,7 +2267,7 @@ async def test_merging_with_m_after_approving(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         store = app.purr.store
         await store.set_pr_state(ref, PRState.NEEDS_YOU)
@@ -2222,7 +2323,7 @@ async def test_once_merged_the_cursor_goes_to_whats_next(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 4)
         store, repo = app.purr.store, app.main.repo
         for i in (7, 8):  # you approved them: to merge
@@ -2286,7 +2387,7 @@ async def test_a_merge_it_cant_do_says_so_and_x_closes_it(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         store = app.purr.store
         await store.set_pr_state(ref, PRState.NEEDS_YOU)
@@ -2345,7 +2446,7 @@ async def test_esc_zooms_out_first_and_closes_the_diff(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         repo = app.main.repo
 
@@ -2398,7 +2499,7 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("d")
         view = app.main.repo.diff.view
@@ -2439,7 +2540,7 @@ async def test_tab_shows_the_lines_around_the_changes(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("d")
         view = app.main.repo.diff.view
@@ -2499,7 +2600,7 @@ async def test_d_opens_the_diff_at_once_while_its_on_its_way(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         repo = app.main.repo
         line = repo.diff.query_one("#diff-working")
@@ -2547,7 +2648,7 @@ async def test_e_opens_every_file_then_shows_them_whole_then_closes_them(tmp_pat
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("d")
         view = app.main.repo.diff.view
@@ -2600,7 +2701,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
 
         await until(pilot, lambda: "Fixes the bus." in transcript(app))
@@ -2798,7 +2899,7 @@ async def test_the_prs_pane_fills_its_width_after_the_diff_had_the_screen(tmp_pa
     async with app.run_test(size=(240, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: "Fixes the bus." in transcript(app))
         repo, log = app.main.repo, app.main.repo.session.query_one(Transcript)
 
@@ -2830,7 +2931,7 @@ async def test_a_reload_the_store_answers_after_quitting_draws_nothing(tmp_path)
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         store = app.purr.store
         store.up_next = held  # the repo's list waits on its last answer
@@ -2857,7 +2958,7 @@ async def test_a_diff_fetched_again_after_quitting_shows_nowhere(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         repo = app.main.repo
         await pilot.press("d")
@@ -2883,7 +2984,7 @@ async def test_the_diff_follows_what_the_agent_commits(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -2961,7 +3062,7 @@ async def test_answering_on_the_pr_and_dropping_the_agents_comments(tmp_path):
         await store.add_pending_action(
             ref, kind=ActionKind.COMMENT, description="Comment", payload={"comments": comments}
         )
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: app.main.repo.selected_pr() is not None)
         # The PR's pane: what's said on it, under the description.
         await until(pilot, lambda: "Conversation (2)" in transcript(app))
@@ -3037,7 +3138,7 @@ async def test_the_merge_box_follows_checks_still_running(tmp_path, monkeypatch)
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         approval = await app.purr.store.add_pending_action(
             ref, kind=ActionKind.APPROVE, description="LGTM"
@@ -3091,7 +3192,7 @@ async def test_the_merge_box_waits_for_github_to_work_out_if_it_can_be_merged(
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         approval = await app.purr.store.add_pending_action(
             ref, kind=ActionKind.APPROVE, description="LGTM"
@@ -3141,7 +3242,7 @@ async def test_the_merge_box_runs_ci_that_waits_for_approval(tmp_path, monkeypat
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         approval = await app.purr.store.add_pending_action(
             ref, kind=ActionKind.APPROVE, description="LGTM"
@@ -3190,7 +3291,7 @@ async def _waiting_on_ci(app: PurrApp, github: FakeGitHub, pilot) -> PRRef:
     )
     await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
     await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-    await pilot.press("1")
+    await open_repo(pilot, app)
     await until(pilot, lambda: len(pr_ids(app)) == 2)
     store = app.purr.store
     approval = await store.add_pending_action(ref, kind=ActionKind.APPROVE, description="LGTM")
@@ -3267,7 +3368,7 @@ async def test_the_merge_box_keeps_up_with_github_once_you_move_on(tmp_path, mon
         await app.go_home()
         calls = len(github.merge_calls)
         await until(pilot, lambda: len(github.merge_calls) > calls + 1)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: in_repo(app) and mark_of(app, 7) in FRAMES)
 
         # GitHub's slow to answer now. Back on #7, the box is there at once, as it was, its
@@ -3346,7 +3447,7 @@ async def test_what_you_send_stays_with_its_pr_when_you_move_on(tmp_path):
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
         # #7 was reviewed: there's a conversation to write in.
         await app.purr.store.start_review(PRRef("pipecat-ai/pipecat", 7), session_id="s7")
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
         repo = app.main.repo
         repo.select("pipecat-ai/pipecat#7", repo="pipecat-ai/pipecat")
@@ -3451,7 +3552,7 @@ async def test_choosing_a_theme(tmp_path, monkeypatch):
         # /theme <name> in a PR's prompt: that one, kept.
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: app.main.repo.session.pr is not None)
         await pilot.press("enter", *"/theme dracula", "enter")
         await until(pilot, lambda: app.theme == "dracula")
@@ -3519,7 +3620,7 @@ async def test_a_shows_the_push_under_way_at_once(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         store = app.purr.store
         await store.set_pr_state(ref, PRState.NEEDS_YOU)
@@ -3572,7 +3673,7 @@ async def test_a_opens_the_new_pr_the_agent_proposes(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -3604,7 +3705,7 @@ async def test_a_approves_a_pr_waiting_for_your_verdict_alone(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] request changes" in decision(app))
@@ -3637,7 +3738,7 @@ async def test_a_doesnt_approve_a_pr_its_review_found_issues_in(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
-        await pilot.press("1")
+        await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("r")
         await until(pilot, lambda: "[a] post comment" in decision(app))

@@ -427,37 +427,45 @@ async def test_a_run_ends_when_the_session_is_idle_and_its_turn_is_over(monkeypa
 
 
 def test_what_the_agent_took_mid_turn_is_there_when_reloaded(monkeypatch, tmp_path):
-    """Claude Code stores it as an attachment, which the SDK's reader leaves out."""
+    """Claude Code stores it as an attachment, and your answers to the agent's questions
+    in their call's result, which the SDK's reader leaves out."""
     import json
 
     import claude_agent_sdk._internal.sessions as sessions
 
-    from purr.review.agent import queued_prompts
+    from purr.review.agent import session_extras
 
+    asked = {"questions": [{"question": "Rebase?", "options": []}], "answers": {"Rebase?": "Yes"}}
+    answered = [{"type": "tool_result", "tool_use_id": "q1", "content": "Your questions…"}]
     lines = [
         {"type": "user", "uuid": "u1", "message": {"role": "user", "content": "Review it"}},
         {"type": "assistant", "uuid": "a1"},
         {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "The bus?"}},
         {"type": "user", "uuid": "m1", "isMeta": True},  # not shown: not a place to put it
         {"type": "assistant", "uuid": "a2"},
+        {"type": "user", "uuid": "r1", "message": {"content": answered}, "toolUseResult": asked},
     ]
     content = "\n".join(json.dumps(line) for line in lines)
     monkeypatch.setattr(sessions, "_read_session_file", lambda session_id, directory: content)
-    queued = queued_prompts("s", tmp_path)
-    assert queued == {"a1": ["The bus?"]}
+    extras = session_extras("s", tmp_path)
+    assert extras.queued == {"a1": ["The bus?"]}
+    assert extras.answers == {"q1": {"Rebase?": "Yes"}}
 
     def said(uuid: str, text: str) -> SimpleNamespace:
         content = [{"type": "text", "text": text}]
         return SimpleNamespace(type="assistant", uuid=uuid, message={"content": content})
 
+    stored = SimpleNamespace(type="user", uuid="r1", message={"content": answered})
     entries = history_entries(
-        [said("a1", "Reading the diff."), said("a2", "The bus, then.")], queued
+        [said("a1", "Reading the diff."), said("a2", "The bus, then."), stored], extras
     )
     assert [(e["kind"], e["text"]) for e in entries] == [
         ("text", "Reading the diff."),
         ("user", "The bus?"),
         ("text", "The bus, then."),
+        ("tool_result", "Your questions…"),
     ]
+    assert entries[-1]["answers"] == {"Rebase?": "Yes"}
 
 
 def test_a_background_tasks_progress_becomes_an_entry():

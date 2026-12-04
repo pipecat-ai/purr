@@ -10,6 +10,7 @@ from rich.table import Table
 from rich.text import Text
 
 from purr.review.agent import INSTEAD, thought_headline
+from purr.review.questions import RESPONDED, SKIPPED, UNANSWERED, questions_in
 from purr.review.tools import PROPOSE_ACTION, PURR_TOOL_PREFIX, SUBMIT_REVIEW
 from purr.tui.theme import palette
 
@@ -183,11 +184,27 @@ def _render_tool_use(entry: dict, options: _RenderOptions) -> RenderableType:
         return _bullet(_render_submitted_review(tool_input), style="bold green")
     if name == PURR_TOOL_PREFIX + PROPOSE_ACTION:
         return _bullet(_render_proposed(tool_input, options.proposed), style="magenta")
+    if questions := questions_in(name, tool_input):
+        return _bullet(_render_questions(questions), style="yellow")
     line = Text(name.removeprefix(PURR_TOOL_PREFIX), style="bold")
     target = next((tool_input[key] for key in _TOOL_TARGETS if tool_input.get(key)), "")
     if target:
         line.append(f"({short(str(target))})", style="dim")
     return _bullet(line, style="green")
+
+
+def _render_questions(questions: list[dict]) -> Group:
+    """What the agent asks you, each question with its options, numbered."""
+    lines = []
+    for question in questions:
+        lines.append(Text(str(question.get("question", "")), style="bold"))
+        options = [option for option in question.get("options") or [] if isinstance(option, dict)]
+        for number, option in enumerate(options, start=1):
+            line = Text(f"{number}. {option.get('label', '')}")
+            if description := str(option.get("description") or ""):
+                line.append(f"  {description}", style="dim")
+            lines.append(line)
+    return Group(*lines)
 
 
 def _render_proposed(proposal: dict, before: dict | None) -> RenderableType:
@@ -224,6 +241,8 @@ def _render_tool_result(entry: dict, options: _RenderOptions) -> RenderableType 
     text = entry.get("text") or ""
     if text.startswith(("Review recorded", "Proposed (action")):
         return None  # Purr's own tools; their calls already say it all
+    if (answered := _render_answers(entry)) is not None:
+        return answered
     if text.startswith(INSTEAD):  # you wrote instead of allowing it
         said = text.removeprefix(INSTEAD).strip()
         return Group(
@@ -233,6 +252,22 @@ def _render_tool_result(entry: dict, options: _RenderOptions) -> RenderableType 
     more = f" … +{len(lines) - 1} lines" if len(lines) > 1 else ""
     style = "red" if entry.get("is_error") else "dim"
     return Text(f"  ⎿ {short(lines[0], 90)}{more}", style=style)
+
+
+def _render_answers(entry: dict) -> RenderableType | None:
+    """What you answered the agent's questions, under them; None if the result isn't
+    theirs."""
+    text = entry.get("text") or ""
+    if answers := entry.get("answers"):
+        return Text(f"  ⎿ You answered: {' · '.join(answers.values())}", style="dim")
+    if "answers" in entry and text.startswith(RESPONDED):  # you wrote instead
+        said = text.removeprefix(RESPONDED).strip()
+        return Group(Text("  ⎿ You answered", style="dim"), Text(""), _you_wrote(said))
+    if text.startswith(SKIPPED):
+        return Text("  ⎿ Skipped: the agent goes on as it thinks best", style="dim")
+    if text.startswith(UNANSWERED):
+        return Text("  ⎿ Not answered in time: the agent goes on as it thinks best", style="dim")
+    return None
 
 
 def _render_result(entry: dict, options: _RenderOptions) -> RenderableType:

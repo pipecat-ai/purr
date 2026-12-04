@@ -505,12 +505,14 @@ class PermissionAnswered:
 @dataclass(kw_only=True)
 class AnswerPermission(Request[PermissionAnswered]):
     """Answer an agent's permission request. ``remember`` keeps Claude Code's suggested
-    rule, for the PR's repo or everywhere (see purr.review.rules)."""
+    rule, for the PR's repo or everywhere (see purr.review.rules). To the agent's
+    questions, ``answers`` (question → answer) answers them; a no skips them."""
 
     worker: ClassVar[str] = REVIEW_WORKER
     request_id: str
     allow: bool
     remember: Literal["repo", "all"] | None = None
+    answers: dict[str, str] | None = None
 
 
 @dataclass(kw_only=True)
@@ -651,7 +653,8 @@ class PermissionRequest(PurrEvent):
     """A PR's agent wants to do something that isn't pre-approved, and waits for you.
 
     ``rule`` is Claude Code's suggested rule, what "always allow" would keep
-    ("" if it suggested none).
+    ("" if it suggested none). When the agent asks you questions, ``questions`` are
+    what it asks (see purr.review.questions): the answers are what it waits for.
     """
 
     kind: ClassVar[str] = "session.permission_request"
@@ -661,6 +664,7 @@ class PermissionRequest(PurrEvent):
     description: str
     reason: str = ""
     rule: str = ""
+    questions: list[dict] = field(default_factory=list)
 
 
 @dataclass(kw_only=True)

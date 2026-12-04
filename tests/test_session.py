@@ -400,3 +400,55 @@ def test_back_in_needs_you_with_new_commits_says_so():
     assert note(pr) == "No verdict yet"
     changes = Verdict(ActionKind.REQUEST_CHANGES, "abc")
     assert note(replace(pr, verdict=changes)) == "New commits since your verdict"
+
+
+def test_the_agent_asks_you_something():
+    """Its questions, one at a time, each with its options numbered: you press the
+    number (once chooses it, highlighted; twice answers), or tick several and press a, or
+    write your own answer. x skips them."""
+    from purr.tui.session import _decision
+
+    pr = PR("a/b", 1, "Fix", "x", "u", "abc", "2026-11-20T10:00:00Z")
+    base = {
+        "question": "Rebase on main?",
+        "header": "Base",
+        "options": [{"label": "Yes", "description": "Force pushes the branch"}, {"label": "No"}],
+    }
+    checks = {
+        "question": "Which checks?",
+        "options": [{"label": "Unit"}, {"label": "Lint"}, {"label": "Types"}],
+        "multiSelect": True,
+    }
+    ask = PermissionRequest(
+        source="reviews", pr="a/b#1", request_id="r", tool="AskUserQuestion",
+        description="Rebase on main?", questions=[base, checks],
+    )  # fmt: skip
+    state = SessionState(ask=ask)
+    assert state.a_offers() == ("", "") and state.x_offers(replies=False) == ("deny", "Skip")
+    assert _decision(pr, state).plain.splitlines() == [
+        "The agent asks (1 of 2) · Base",
+        "Rebase on main?",
+        "  1. Yes",  # what it means is in the transcript, above
+        "  2. No",
+        "[1–2] answer   [x] skip   or write your own answer",
+    ]
+    state.armed, state.pressed = "2 again: answer “No”", "2"  # 2 pressed once
+    box = _decision(pr, state)
+    assert box.plain.splitlines()[2:4] == ["  1. Yes", "❯ 2. No"]
+    chosen = next(s for s in box.spans if box.plain[s.start : s.end].strip() == "❯ 2. No")
+    assert "reverse" in str(chosen.style)
+    state.armed, state.pressed = "", ""
+    state.answers = {"Rebase on main?": "Yes"}  # the next one
+    assert state.a_offers() == ("", "")  # nothing ticked
+    state.ticked = {1, 3}
+    assert _decision(pr, state).plain.splitlines() == [
+        "The agent asks (2 of 2)",
+        "Which checks?",
+        " ✓ 1. Unit",
+        "   2. Lint",
+        " ✓ 3. Types",
+        "[1–3] tick   [a] answer   [x] skip   or write your own answer",
+    ]
+    assert state.a_offers() == ("answer", "Answer “Unit, Types”")
+    # In the list, what it waits on you for.
+    assert needs_you_for(pr, ask, None, drafted=False, failed=False) == "Asks: Rebase on main?"

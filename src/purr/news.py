@@ -47,7 +47,9 @@ _EVENTS: dict[str, Callable[[dict], str | None]] = {
     "pr.changed": _change_news,
     "review.finished": _review_news,
     "review.failed": lambda data: "review failed",
-    "session.permission_request": lambda data: "needs your OK",
+    "session.permission_request": lambda data: (
+        "asks you something" if data.get("questions") else "needs your OK"
+    ),
 }
 
 # The kinds of event that can be news, for reading the activity log.

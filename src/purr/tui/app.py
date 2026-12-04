@@ -122,7 +122,7 @@ class PurrApp(App):
     a :class:`UIWorker` as its bus participant. Views draw from the store and
     redraw when bus events say something changed.
 
-    Navigation: the repo list is home; ``enter``/``1``–``9`` open a repo,
+    Navigation: the repo list is home; ``enter`` opens a repo (``ctrl+p`` finds one),
     ``esc``/``0`` go home, ``ctrl+o`` goes back to where you were before.
 
     Args:
@@ -143,7 +143,6 @@ class PurrApp(App):
         Binding("ctrl+n", "next_alert", "News", show=False, priority=True),  # the latest
         Binding("i", "instructions", "Settings", show=False),
         Binding("0", "home", "Home", show=False),
-        *[Binding(str(n), f"jump({n})", "Repo 1–9", show=False) for n in range(1, 10)],
         Binding("q", "request_quit", "Quit", show=False),
         Binding("question_mark", "keys", "Keys", show=False),  # each page shows its own
     ]
@@ -158,7 +157,7 @@ class PurrApp(App):
         self.purr = purr
         self.bus = UIWorker(self)
         self.main = MainScreen()
-        self.repo_names: list[str] = []  # the repo list's order, for 1-9
+        self.repo_names: list[str] = []  # the repo list's order
         self.location: str | None = None  # the open repo, or None for the repo list
         self._previous: object = _NOWHERE
         self._cwd = cwd
@@ -454,10 +453,6 @@ class PurrApp(App):
         if not self._modal_open():
             await self.go_home()
 
-    async def action_jump(self, number: int) -> None:
-        if not self._modal_open() and number <= len(self.repo_names):
-            await self.open_repo(self.repo_names[number - 1])
-
     async def goto_pr(self, ref: PRRef) -> None:
         """Open a PR's repo with that PR selected."""
         self.main.repo.select(str(ref), repo=ref.repo)
@@ -611,11 +606,13 @@ class PurrApp(App):
 
     def _permission_asked(self, event: PermissionRequest) -> None:
         self._tell(event)
-        self._session_state(event.pr).ask = event
+        state = self._session_state(event.pr)
+        state.ask, state.answers, state.ticked = event, {}, set()
         self._session_changed(event.pr)
 
     def _permission_answered(self, event: PermissionResolved) -> None:
-        self._session_state(event.pr).ask = None
+        state = self._session_state(event.pr)
+        state.ask, state.answers, state.ticked = None, {}, set()
         self._session_changed(event.pr)
 
     def _action_changed(self, event: ActionPending | ActionResolved | CommentsChanged) -> None:

@@ -24,6 +24,7 @@ def test_news():
     assert news("review.finished", {"findings": [{"severity": "nit"}]}) == "review: nothing found"
     assert news("review.failed", {"error": "boom"}) == "review failed"
     assert news("session.permission_request", {}) == "needs your OK"
+    assert news("session.permission_request", {"questions": [{}]}) == "asks you something"
     assert news("action.pending", {}) is None
     assert set(NEWS_KINDS) == {
         "pr.changed",

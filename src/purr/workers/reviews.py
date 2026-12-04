@@ -89,6 +89,7 @@ from purr.review.agent import (
     thought_headline,
     tools_note,
 )
+from purr.review.questions import questions_in
 from purr.review.skills import repo_skills, review_skills
 from purr.review.tools import TOOLS_VERSION
 from purr.store import Store
@@ -182,6 +183,7 @@ class _Ask:
 
     pr: PRRef
     rule: str | None  # the rule "always" would keep
+    questions: list[dict] = field(default_factory=list)  # what the agent asks you, if it does
     answer: asyncio.Future[PermissionAnswer] = field(
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
@@ -212,7 +214,9 @@ class ReviewWorker(BaseWorker):
       see :mod:`purr.review.policy`), a :class:`PermissionRequest` goes out,
       the PR needs you, and the agent waits for an ``AnswerPermission
       {request_id, allow, remember}`` job. ``remember`` (``repo`` or ``all``)
-      keeps Claude Code's suggested rule (see :mod:`purr.review.rules`).
+      keeps Claude Code's suggested rule (see :mod:`purr.review.rules`). When
+      the agent asks you questions, the request has them, and the job's
+      ``answers`` answer them (see :mod:`purr.review.questions`).
     - A full review follows the repo's own review skill when it has one (see
       :mod:`purr.review.skills`): one clearly for reviewing PRs is chosen
       without asking (:class:`SkillChosen`); otherwise, if some skills may be,
@@ -412,8 +416,12 @@ class ReviewWorker(BaseWorker):
         ask = self._asks.get(request.request_id)
         if ask is None or ask.answer.done():
             raise NotFound("Nothing is waiting for that")
+        if ask.questions and request.allow and not request.answers:
+            raise Invalid("The agent asks you something: answer it, or skip it")
         remember = request.remember if request.allow and ask.rule else None
-        ask.answer.set_result(PermissionAnswer(allowed=request.allow, remember=remember))
+        answers = request.answers if ask.questions and request.allow else None
+        answer = PermissionAnswer(allowed=request.allow, remember=remember, answers=answers)
+        ask.answer.set_result(answer)
         return PermissionAnswered(rule=ask.rule if remember else None)
 
     @handles(SetModel)
@@ -1068,7 +1076,8 @@ class ReviewWorker(BaseWorker):
         description = describe_tool_use(tool, tool_input)
         request_id = uuid.uuid4().hex
         rule = ", ".join(rules)
-        self._asks[request_id] = ask = _Ask(run.ref, rule=rule or None)
+        questions = questions_in(tool, tool_input)
+        self._asks[request_id] = ask = _Ask(run.ref, rule=rule or None, questions=questions)
         await self._store.set_pr_state(run.ref, PRState.NEEDS_YOU)
         asked = {"tool": tool, "input": tool_input, "description": description, "reason": reason}
         await self._store.add_message(
@@ -1083,6 +1092,7 @@ class ReviewWorker(BaseWorker):
                 description=description,
                 reason=reason,
                 rule=rule,
+                questions=questions,
             )
         )
         await self.send_bus_message(PRListUpdated(source=self.name))
@@ -1111,6 +1121,7 @@ class ReviewWorker(BaseWorker):
             "answered": answered,
             "remember": answer.remember,
             **({"instead": answer.instead} if answer.instead else {}),
+            **({"answers": answer.answers} if answer.answers else {}),
         }
         await self._store.add_message(run.id, run.ref, entry, author="you" if answered else "purr")
         await self.send_bus_message(
