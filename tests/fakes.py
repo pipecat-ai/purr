@@ -285,6 +285,7 @@ class FakeAgent:
         self.ask: tuple | None = None  # (tool, input, reason[, suggested rules])
         self.answers: list[bool | None] = []
         self.insteads: list[str | None] = []  # what you wrote instead of answering
+        self.given: list[dict | None] = []  # your answers to its questions (AskUserQuestion)
         self.read: list[str] = []  # what you wrote while it worked, as it read it
         self.reads_inbox = True  # False: like a Claude Code that can't take it mid-run
         self.first: list[dict] = []  # entries each run sends before its own
@@ -343,6 +344,7 @@ class FakeAgent:
             answer = await callbacks.on_ask(*self.ask)
             self.answers.append(answer.allowed)
             self.insteads.append(answer.instead)
+            self.given.append(answer.answers)
             self.remembered.append(answer.remember)
         for entry in self.first:  # what the scripted run says before its own steps
             await callbacks.on_message(entry)

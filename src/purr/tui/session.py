@@ -43,6 +43,7 @@ from purr.models import (
     ReviewPlan,
     ReviewStatus,
 )
+from purr.review.questions import answer_to, labels
 from purr.review.skills import RepoSkill
 from purr.tui.commands import (
     DECISION_NAMES,
@@ -138,6 +139,8 @@ class SessionState:
     since: float | None = None  # when the agent started working (monotonic)
     background: int = 0  # its tasks (agents, commands) still running in the background
     ask: PermissionRequest | None = None
+    answers: dict[str, str] = field(default_factory=dict)  # yours so far, to what ask asks
+    ticked: set[int] = field(default_factory=set)  # options ticked (1–9), where it takes several
     details_error: str | None = None  # why the description couldn't be loaded
     approved: str | None = None  # the commit you approved it at (your latest verdict)
     merge: MergeReadiness | None = None  # where it stands for merging, since you pressed m
@@ -153,6 +156,7 @@ class SessionState:
     doing: str = ""  # what you asked for that's under way (``Pushing``), till it's done
     doing_since: float = 0.0  # since when (monotonic)
     armed: str = ""  # "a again: push", once a or x is pressed, till it's pressed again
+    pressed: str = ""  # which key that was (a, x, or an option's number: it's highlighted)
 
     def suggested(self) -> str:
         """The suggestion, if it's still for where the conversation is."""
@@ -162,11 +166,26 @@ class SessionState:
         """What a does now, as its key says it ("" for nothing)."""
         return self.a_offers()[1]
 
+    def question(self) -> dict | None:
+        """The agent's question you're on, if it asks you something (one at a time)."""
+        asked = self.ask.questions if self.ask else []
+        return asked[len(self.answers)] if len(self.answers) < len(asked) else None
+
+    def picked(self) -> str:
+        """The options ticked, as you'd write them: ``1 3``."""
+        return " ".join(str(number) for number in sorted(self.ticked))
+
     def a_offers(self) -> tuple[str, str]:
         """What a does now: the command it runs (PRKeys.decide), and how its key says it
         (none for nothing): allow what the agent asks, run the CI the merge box says GitHub
         holds, ask the agent to rebase the PR as it offers, do what the agent proposes, or
-        post your comments."""
+        post your comments. To the agent's questions, it answers with the options ticked,
+        where it takes several (1–9 answer the rest)."""
+        if self.ask and self.ask.questions:
+            question = self.question()
+            if not question or not self.ticked:
+                return _NOTHING
+            return "answer", f"Answer “{answer_to(question, self.picked())}”"
         if self.ask:
             return "allow", "Allow once"
         if self.doing or self.progress:  # being done, or the agent's still at it: wait
@@ -185,11 +204,11 @@ class SessionState:
         return ("approve", "Approve PR") if self.approves else _NOTHING
 
     def x_offers(self, *, replies: bool) -> tuple[str, str]:
-        """What x does now, as a_offers says a's: deny what the agent asks, leave where
-        the PR stands for merging, dismiss what the agent proposes (its commits, for a
-        push), or say the replies to you need no answer."""
+        """What x does now, as a_offers says a's: deny what the agent asks (skip its
+        questions), leave where the PR stands for merging, dismiss what the agent proposes
+        (its commits, for a push), or say the replies to you need no answer."""
         if self.ask:
-            return "deny", "Deny"
+            return "deny", "Skip" if self.ask.questions else "Deny"
         if self.doing:
             return _NOTHING
         if self.merge:
@@ -243,6 +262,8 @@ def outcome_mark(outcome: Outcome) -> Text:
 
 def _review_status(pr: PR, review: Review | None, outcome: Outcome, state: SessionState) -> Text:
     """The header's line on the review: waiting on you, at work, how it went, or not done."""
+    if state.ask and state.ask.questions:
+        return Text("⚠ The agent asks you something", style="bold yellow")
     if state.ask:
         return Text("⚠ Waiting for you to allow something", style="bold yellow")
     if pr.state == PRState.REVIEWING:
@@ -337,6 +358,8 @@ def _permission_question(pr: PR, state: SessionState) -> Text | None:
     """The agent wants to do something Claude Code asks about first."""
     if not (ask := state.ask):
         return None
+    if ask.questions:
+        return _agent_question(ask.questions, state)
     always = "   [A] always…" if ask.rule else ""
     return Text.assemble(
         ("The agent wants to: ", "bold"),
@@ -346,6 +369,43 @@ def _permission_question(pr: PR, state: SessionState) -> Text | None:
         (f"\n[a] allow once{always}   [x] deny", "bold"),
         ("   or write what to do instead", "dim"),
     )
+
+
+def _agent_question(questions: list[dict], state: SessionState) -> Text:
+    """The agent asks you something (AskUserQuestion): the question you're on, one at a
+    time, and its options, numbered. Its number chooses one (highlighted), and again
+    answers with it, as enter does in Claude Code; where it takes several, each number
+    ticks one, and a answers. Or you write your own answer. What each option means is in
+    the transcript, just above, in full."""
+    at = min(len(state.answers), len(questions) - 1)
+    question = questions[at]
+    of = f" ({at + 1} of {len(questions)})" if len(questions) > 1 else ""
+    header = str(question.get("header") or "")
+    text = Text.assemble(
+        (f"The agent asks{of}", "bold"),
+        (f" · {header}" if header else "", "dim"),
+        ("\n", ""),
+        (str(question.get("question", "")), "yellow"),
+    )
+    options = labels(question)
+    several = bool(question.get("multiSelect"))
+    for number, label in enumerate(options, start=1):
+        if str(number) == state.pressed:  # chosen: once more answers with it
+            text.append(f"\n❯ {number}. {label}", style="bold reverse")
+        else:
+            tick = (" ✓ " if number in state.ticked else "   ") if several else "  "
+            text.append(f"\n{tick}{number}. {label}", style="bold")
+    text.append(f"\n{_how_to_answer(len(options), several=several)}   [x] skip", style="bold")
+    text.append("   or write your own answer" if options else "", style="dim")
+    return text
+
+
+def _how_to_answer(options: int, *, several: bool) -> str:
+    """``[1–3] answer``, or ``[1–3] tick  [a] answer`` for a question that takes several."""
+    if not options:
+        return "write your answer"
+    keys = f"[1–{min(options, 9)}]"  # Claude Code takes 4 at most
+    return f"{keys} tick   [a] answer" if several else f"{keys} answer"
 
 
 def _proposal_question(pr: PR, state: SessionState) -> Text | None:
@@ -1021,6 +1081,10 @@ class PRSession(Vertical):
     async def send(self, event: PromptArea.Submitted) -> None:
         text = event.text.strip()
         if not text or not (pr := self.pr):
+            return
+        if (ask := self.state(pr).ask) and ask.questions and not text.startswith("/"):
+            event.prompt.clear()  # your answer to the agent's question (not to remember)
+            await self.purr_app.main.repo.answer_question(pr, text)
             return
         command = parse(text)
         if command and command[0] in PURR_NAMES:

@@ -105,10 +105,15 @@ to *Needs you* if one requests changes.
 | A close the agent proposes | Post its comment and close the PR | Dismiss it |
 | A new PR the agent proposes | Push its branch and open the PR | Dismiss it |
 | A command the agent wants to run | Allow it once (`A`: always) | Deny it |
+| A question from the agent | Answer with the options you ticked | Skip it |
 | A reply to you on GitHub | | It needs no answer |
 | No verdict from you yet | Approve the PR | |
 | Not reviewed | Approve the PR, with no review | |
 | The merge box (`m` again merges) | Run the CI that GitHub holds for approval, approve the PR if you haven't, or have the agent rebase a PR with conflicts | Close it |
+
+To answer the agent's question, press an option's number to choose it, and again to
+answer. If it takes several options, press each one's number to tick it, then `a a`. Or write your own answer in the
+prompt. If the agent asks several questions, the box shows them one at a time.
 
 Press `a` and `x` twice. Each decision is also a command you can type in the prompt:
 `/approve`, `/request-changes`, `/close`, `/merge`, `/dismiss`, … (`/help` lists them).
@@ -130,6 +135,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `space` | Mark several PRs, then `r` reviews them all |
 | `s` | Skip a PR in *Up next* |
 | `a` / `x` / `A` | Accept / dismiss / always allow, as the box says (press `a` and `x` twice) |
+| `1`–`9` | Choose an option, to the agent's question (again answers) |
 | `m` | Merge: once to check, again to merge |
 | `d` | The diff |
 | `D` | The diff in your pager |
@@ -137,7 +143,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `z` | Full screen |
 | `!` | A shell in the PR's checkout |
 | `c` | The PR's session in Claude Code |
-| `1`–`9` / `0` | A repo by its number / home |
+| `0` | Home |
 | `ctrl+p` | Find any repo or PR |
 | `ctrl+n` | The latest news |
 | `i` | Settings |

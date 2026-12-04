@@ -49,6 +49,7 @@ from purr.models import PR, ActionKind, Finding, Quote, Remark, Reply, ReviewPla
 from purr.review.instructions import ReviewInstructions
 from purr.review.plan import plan_section
 from purr.review.policy import GITHUB_DENY_RULES, github_write
+from purr.review.questions import SKIPPED, UNANSWERED, questions_in
 from purr.review.rules import RepoRules, rule_texts
 from purr.review.skills import skill_prompt, skill_section
 from purr.review.tools import (
@@ -414,11 +415,14 @@ class PermissionAnswer:
             reviews) or ``all`` (your Claude Code settings: everywhere).
         instead: What you wrote instead of answering: a no, and what to do
             (Claude Code's "No, and tell Claude what to do differently").
+        answers: Your answers to the agent's questions (question → answer), when it
+            asked you some (see purr.review.questions).
     """
 
     allowed: bool | None
     remember: str | None = None
     instead: str | None = None
+    answers: dict[str, str] | None = None
 
 
 # How a no with what to do instead starts, for the agent; the transcript shows
@@ -427,9 +431,18 @@ INSTEAD = "The user didn't allow this, and wrote instead:"
 
 
 def permission_result(
-    answer: PermissionAnswer, suggestions: list, repo: str, rules: RepoRules | None
+    answer: PermissionAnswer,
+    suggestions: list,
+    repo: str,
+    rules: RepoRules | None,
+    *,
+    tool: str = "",
+    tool_input: dict | None = None,
 ) -> PermissionResultAllow | PermissionResultDeny:
-    """What Claude Code gets back for an answer, with the rule to keep, if any."""
+    """What Claude Code gets back for an answer, with the rule to keep, if any; for the
+    agent's questions, your answers."""
+    if questions_in(tool, tool_input or {}):
+        return _answers_result(answer, tool_input or {})
     if answer.allowed is None:
         return PermissionResultDeny(
             message="The user didn't answer; they may be away. Carry on without it, and at "
@@ -450,6 +463,23 @@ def permission_result(
             rules.add(rule_texts(suggestions), repo)  # this repo's next reviews
         updates = [replace(update, destination="session") for update in suggestions]
     return PermissionResultAllow(updated_permissions=updates or None)
+
+
+def _answers_result(
+    answer: PermissionAnswer, tool_input: dict
+) -> PermissionResultAllow | PermissionResultDeny:
+    """The agent's questions, answered: Claude Code reads the answers from the call's
+    input. What you wrote instead of answering one by one goes as your response."""
+    if answer.answers:
+        return PermissionResultAllow(updated_input={**tool_input, "answers": answer.answers})
+    if answer.instead:
+        return PermissionResultAllow(
+            updated_input={**tool_input, "answers": {}, "response": answer.instead}
+        )
+    went = UNANSWERED if answer.allowed is None else SKIPPED
+    return PermissionResultDeny(
+        message=f"{went} Go on as you think best, and say what you chose and why."
+    )
 
 
 @dataclass
@@ -585,14 +615,18 @@ def _assistant_block_entry(block: Any) -> dict | None:
 
 
 def _user_entries(message: UserMessage) -> list[dict]:
+    """What you wrote, or what tool calls came back with (your answers, to the agent's
+    questions)."""
     if isinstance(message.content, str):
         return [{"kind": "user", "text": message.content}]
+    answers = given_answers(getattr(message, "tool_use_result", None))
     return [
         {
             "kind": "tool_result",
             "tool_use_id": block.tool_use_id,
             "is_error": bool(block.is_error),
             "text": _text(block.content),
+            **({"answers": answers} if answers is not None else {}),
         }
         for block in message.content
         if isinstance(block, ToolResultBlock)
@@ -637,45 +671,95 @@ def _models(message: ResultMessage) -> str | None:
     return ", ".join(message.model_usage) if message.model_usage else None
 
 
-def queued_prompts(session_id: str, worktree: Path) -> dict[str, list[str]]:
-    """What you wrote that the agent took mid-turn, by the message it came after.
+@dataclass
+class SessionExtras:
+    """What the session file keeps that the SDK's session reader leaves out.
 
-    Claude Code stores those as attachments (``queued_command``), which the
-    SDK's session reader leaves out, so they come from the session file.
+    Parameters:
+        queued: What you wrote that the agent took mid-turn, by the message it came
+            after. Claude Code stores those as attachments (``queued_command``).
+        answers: Your answers to the agent's questions, by the call's ID. Claude Code
+            keeps them in the call's result (``toolUseResult``).
     """
+
+    queued: dict[str, list[str]] = field(default_factory=dict)
+    answers: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def session_extras(session_id: str, worktree: Path) -> SessionExtras:
+    """What the session file keeps that the SDK's session reader leaves out (see
+    :class:`SessionExtras`), read from the file in one go."""
     try:
         from claude_agent_sdk._internal.sessions import _read_session_file
 
         content = _read_session_file(session_id, str(worktree)) or ""
     except Exception:  # the SDK's own reader moved: just without them
-        return {}
-    after: dict[str, list[str]] = {}
-    last = ""  # the latest message the reader keeps (see its _is_visible_message)
+        return SessionExtras()
+    extras = SessionExtras()
+    last = ""  # the latest message the reader keeps
     for line in content.splitlines():
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        kind = entry.get("type")
-        visible = not (entry.get("isMeta") or entry.get("isSidechain") or entry.get("teamName"))
-        if kind in ("user", "assistant") and visible and entry.get("uuid"):
+        if _visible(entry):
             last = entry["uuid"]
-        attachment = entry.get("attachment") or {}
-        queued = kind == "attachment" and attachment.get("type") == "queued_command"
-        if queued and isinstance(prompt := attachment.get("prompt"), str) and prompt.strip():
-            after.setdefault(last, []).append(prompt)
-    return after
+        if prompt := _queued_prompt(entry):
+            extras.queued.setdefault(last, []).append(prompt)
+        extras.answers.update(_answers_in(entry))
+    return extras
 
 
-def history_entries(
-    session_messages: list[Any], queued: dict[str, list[str]] | None = None
-) -> list[dict]:
-    """The SDK's stored transcript (raw API messages) as transcript entries, with
-    what you wrote mid-turn (``queued``, see :func:`queued_prompts`) where it went."""
+def _visible(entry: dict) -> bool:
+    """A message the SDK's reader keeps (see its _is_visible_message)."""
+    hidden = entry.get("isMeta") or entry.get("isSidechain") or entry.get("teamName")
+    return entry.get("type") in ("user", "assistant") and not hidden and bool(entry.get("uuid"))
+
+
+def _queued_prompt(entry: dict) -> str:
+    """What you wrote, if the entry is something you wrote that the agent took mid-turn."""
+    attachment = entry.get("attachment") or {}
+    if entry.get("type") != "attachment" or attachment.get("type") != "queued_command":
+        return ""
+    prompt = attachment.get("prompt")
+    return prompt if isinstance(prompt, str) and prompt.strip() else ""
+
+
+def _answers_in(entry: dict) -> dict[str, dict[str, str]]:
+    """Your answers, by the call's ID, if the entry is what the agent's questions came
+    back with."""
+    content = (entry.get("message") or {}).get("content")
+    answers = given_answers(entry.get("toolUseResult"))
+    if entry.get("type") != "user" or answers is None or not isinstance(content, list):
+        return {}
+    results = (block for block in content if isinstance(block, dict))
+    return {
+        block["tool_use_id"]: answers
+        for block in results
+        if block.get("type") == "tool_result" and block.get("tool_use_id")
+    }
+
+
+def given_answers(result: Any) -> dict[str, str] | None:
+    """Your answers (question → answer), if a tool call's result is the agent's
+    questions'; None if it isn't."""
+    if not isinstance(result, dict) or "questions" not in result:
+        return None
+    answers = result.get("answers")
+    if not isinstance(answers, dict):
+        return None
+    return {str(question): str(answer) for question, answer in answers.items()}
+
+
+def history_entries(session_messages: list[Any], extras: SessionExtras | None = None) -> list[dict]:
+    """The SDK's stored transcript (raw API messages) as transcript entries, with what
+    it leaves out (``extras``, see :func:`session_extras`): what you wrote mid-turn,
+    where it went, and your answers to the agent's questions."""
+    extras = extras or SessionExtras()
     entries: list[dict] = []
     for item in session_messages:
-        entries += _history_entries(item)
-        for prompt in (queued or {}).get(getattr(item, "uuid", None) or "", []):
+        entries += _history_entries(item, extras.answers)
+        for prompt in extras.queued.get(getattr(item, "uuid", None) or "", []):
             entries += _as_entries(prompt)
     return entries
 
@@ -700,8 +784,9 @@ def _as_entries(message: str) -> list[dict]:
     return entries
 
 
-def _history_entries(item: Any) -> list[dict]:
-    """A stored message (a raw API message) as transcript entries."""
+def _history_entries(item: Any, answers: dict[str, dict[str, str]]) -> list[dict]:
+    """A stored message (a raw API message) as transcript entries (``answers``: yours to
+    the agent's questions, by the call's ID)."""
     body = item.message if isinstance(item.message, dict) else {}
     content = body.get("content")
     if item.type == "assistant" and isinstance(content, list):
@@ -709,7 +794,7 @@ def _history_entries(item: Any) -> list[dict]:
     if item.type == "user" and isinstance(content, str):
         return _as_entries(content)
     if item.type == "user" and isinstance(content, list):
-        return [entry for block in content if (entry := _stored_user_entry(block))]
+        return [entry for block in content if (entry := _stored_user_entry(block, answers))]
     return []
 
 
@@ -731,15 +816,17 @@ def _stored_assistant_entry(block: dict) -> dict | None:
     return None
 
 
-def _stored_user_entry(block: dict) -> dict | None:
+def _stored_user_entry(block: dict, answers: dict[str, dict[str, str]]) -> dict | None:
     """A stored block of a user message (yours, or a tool's result), as an entry."""
     kind = block.get("type")
     if kind == "tool_result":
+        given = answers.get(block.get("tool_use_id") or "")
         return {
             "kind": "tool_result",
             "tool_use_id": block.get("tool_use_id"),
             "is_error": bool(block.get("is_error")),
             "text": _text(block.get("content")),
+            **({"answers": given} if given is not None else {}),
         }
     if kind == "text":
         return {"kind": "user", "text": block.get("text", "")}
@@ -799,6 +886,8 @@ def describe_tool_use(name: str, tool_input: dict) -> str:
         return f"Proposing: {tool_input.get('description', '')}"
     if name == "Bash":
         return f"$ {tool_input.get('command', '')}"
+    if questions := questions_in(name, tool_input):
+        return questions[0]["question"]
     target = (
         tool_input.get("file_path")
         or tool_input.get("pattern")
@@ -898,7 +987,7 @@ def _ask_the_user(
         suggestions = list(getattr(context, "suggestions", None) or [])
         reason = getattr(context, "decision_reason", None) or getattr(context, "title", None)
         answer = await callbacks.on_ask(name, tool_input, reason or "", rule_texts(suggestions))
-        return permission_result(answer, suggestions, repo, rules)
+        return permission_result(answer, suggestions, repo, rules, tool=name, tool_input=tool_input)
 
     return can_use_tool
 
@@ -1061,7 +1150,7 @@ class ClaudeReviewAgent:
 
     def history(self, session_id: str, worktree: Path) -> list[dict]:
         messages = get_session_messages(session_id, directory=str(worktree))
-        return history_entries(messages, queued_prompts(session_id, worktree))
+        return history_entries(messages, session_extras(session_id, worktree))
 
     async def run(
         self,

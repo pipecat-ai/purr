@@ -20,13 +20,13 @@ from purr.tui.theme import palette
 from purr.tui.views import PurrView
 
 _REPO_COLUMNS = (
-    "", "REPO", "NEEDS YOU", "TO MERGE", "REVIEWING", "UP NEXT", "NOT REVIEWED", "LAST ACTIVITY",
+    "REPO", "NEEDS YOU", "TO MERGE", "REVIEWING", "UP NEXT", "NOT REVIEWED", "LAST ACTIVITY",
 )  # fmt: skip
 
 
 def _repo_row(*cells: Text | str, header: bool = False) -> Table:
-    """A row of the repo list: number, name, then counts and when, in columns."""
-    widths = [2, None, 10, 9, 10, 8, 13, 14]
+    """A row of the repo list: name, then counts and when, in columns."""
+    widths = [None, 10, 9, 10, 8, 13, 14]
     grid = Table.grid(expand=True, padding=(0, 1))
     for width in widths:
         if width is None:
@@ -128,7 +128,6 @@ class ReposView(PurrView):
     ) -> list[Option]:
         """The column headings, then the watched repos and the others, each group headed."""
         options = [Option(_repo_row(*_REPO_COLUMNS, header=True), disabled=True)]
-        number = 0
         for summaries, heading, note, style in [
             (watched, "● WATCHED", "all their open PRs", "bold cyan"),
             (unwatched, "○ NOT WATCHED", "only the PRs that concern you · + watches one", "bold"),
@@ -142,21 +141,19 @@ class ReposView(PurrView):
             options.append(Option(titled_line(title, style), disabled=True))
             rows = []
             for summary in summaries:
-                number += 1
-                cells = self._cells(number, summary, summary.name in alerted)
+                cells = self._cells(summary, summary.name in alerted)
                 rows.append(Option(_repo_row(*cells), id=summary.name))
             options += separated(rows)
         return options
 
     @staticmethod
-    def _cells(i: int, summary: RepoSummary, alerted: bool) -> list:
+    def _cells(summary: RepoSummary, alerted: bool) -> list:
         name = Text(summary.name, style=palette().name)
         if alerted:
             name.append(" ●", style="bold yellow")
         needs = Text(_count(summary.needs_you), style="bold yellow" if summary.needs_you else "")
         merge = Text(_count(summary.to_merge), style="bold green" if summary.to_merge else "")
         return [
-            str(i) if i <= 9 else "",
             name,
             needs,
             merge,

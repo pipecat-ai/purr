@@ -6,8 +6,6 @@ visible and refreshes its data: no screen gets composed on the way. Dialogs
 (``dialogs.py``) are modal screens on top.
 """
 
-from typing import TYPE_CHECKING, cast
-
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -19,9 +17,6 @@ from purr.tui.keybar import KeyBar
 from purr.tui.repo import RepoView
 from purr.tui.splash import version
 from purr.tui.views import PurrView
-
-if TYPE_CHECKING:
-    from purr.tui.app import PurrApp
 
 
 class MainScreen(Screen):
@@ -73,9 +68,7 @@ class MainScreen(Screen):
         await self.repos.refresh_if_stale()
 
     async def show_repo(self, name: str) -> None:
-        app = cast("PurrApp", self.app)
-        number = f"{app.repo_names.index(name) + 1} " if name in app.repo_names[:9] else ""
-        self.query_one("#crumb", Static).update(f"Purr › {number}{name}")
+        self.query_one("#crumb", Static).update(f"Purr › {name}")
         await self.repo.show(name)  # before it shows: never the last repo's list
         self.query_one(ContentSwitcher).current = "repo"
         self.repo.focus_main()

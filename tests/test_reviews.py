@@ -672,6 +672,29 @@ async def test_writing_when_asked_for_permission_says_no_and_what_to_do(make):
     assert len(s.agent.runs) == 1  # the same run carries on: no follow-up
 
 
+async def test_the_agent_asks_you_something_and_gets_your_answers(make):
+    """Claude Code's AskUserQuestion: the request has the questions; allowing it isn't
+    answering them."""
+    s = await make()
+    await s.store.upsert_pr(make_pr())
+    base = {"question": "Rebase on main?", "options": [{"label": "Yes"}, {"label": "No"}]}
+    s.agent.ask = ("AskUserQuestion", {"questions": [base]}, "")
+    await s.client.request(StartReview(pr=REF))
+    await eventually(lambda: s.client.of(PermissionRequest))
+    [asked] = s.client.of(PermissionRequest)
+    assert (asked.questions, asked.description) == ([base], "Rebase on main?")
+
+    with pytest.raises(Invalid, match="answer it"):
+        await s.client.request(AnswerPermission(request_id=asked.request_id, allow=True))
+    answers = {"Rebase on main?": "Yes"}
+    answer = AnswerPermission(request_id=asked.request_id, allow=True, answers=answers)
+    await s.client.request(answer)
+    await eventually(lambda: s.client.of(ReviewFinished))
+    assert (s.agent.answers, s.agent.given) == ([True], [answers])
+    [said] = [m["data"] for m in await s.store.messages(REF) if m["kind"] == "permission_answer"]
+    assert said["answers"] == answers  # the record says what you answered
+
+
 def test_a_no_with_what_to_do_instead_reaches_the_agent_and_the_transcript():
     import io
     from types import SimpleNamespace

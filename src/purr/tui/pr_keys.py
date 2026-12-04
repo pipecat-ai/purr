@@ -37,6 +37,7 @@ from purr.messages import (
 )
 from purr.models import PR, ActionKind, GHState, PendingAction, PRRef, Quote, ReviewStatus
 from purr.review.agent import claude_code_command, opened_request, rebase_request
+from purr.review.questions import answer_to, labels
 from purr.tui.dialogs import AlwaysScreen, ConfirmScreen, NoticeScreen
 from purr.tui.merge_box import can_approve, can_rebase, can_run_ci, settling
 from purr.tui.session import POSTED_BY, PRSession, SessionState
@@ -121,13 +122,15 @@ def _posting(proposal: PendingAction) -> _Post:
 
 
 class _Armed(NamedTuple):
-    """a or x pressed once: which, the command the second press runs, on which PR, and
-    how many keys had been pressed by then (PurrApp.keys_pressed)."""
+    """a, x or an option's number pressed once: which, the command the second press runs
+    (and what it's given), on which PR, and how many keys had been pressed by then
+    (PurrApp.keys_pressed)."""
 
     key: str
     command: str
     ref: str
     at: int
+    args: str = ""
 
 
 class _Typed(NamedTuple):
@@ -146,8 +149,10 @@ def _not_now(typed: _Typed) -> str:
     first; what you asked for before must be done; so must the agent's work (what it says
     next may change what's proposed), bar where the PR stands for merging."""
     state, pr = typed.state, typed.pr
-    if typed.name in ("allow", "deny"):
+    if typed.name in ("allow", "deny", "answer"):
         return "" if state.ask else "The agent isn't asking anything"
+    if state.ask and state.ask.questions:
+        return "The agent asks you something first: answer it, or /deny to skip it"
     if state.ask:
         return "The agent asks you something first: /allow or /deny"
     if state.doing:
@@ -178,7 +183,7 @@ class PRKeys(PurrView):
 
     _prs: dict[str, PR]  # the listed PRs, by "owner/repo#123"
     _marked: set[str]  # the ones marked (space) to review together
-    _armed: _Armed | None = None  # a or x pressed once (_press)
+    _armed: _Armed | None = None  # a, x or an option's number pressed once (_press)
     _arm_timer: Timer | None = None
 
     def selected_pr(self) -> PR | None:
@@ -315,21 +320,40 @@ class PRKeys(PurrView):
         if (pr := self.selected_pr()) and self.session.state(pr).ask:
             self.decide(pr, "allow", "always")
 
-    def _press(self, pr: PR, key: str, offer: tuple[str, str]) -> None:
-        """a and x take two presses, so a stray one (a letter meant for the prompt, say)
-        does nothing. The first says in the box what the second does; any other key, or a
-        few seconds, takes it back. The second does it, if the box offers the same still."""
+    def action_pick(self, number: int) -> None:
+        """1–9: that option, to the agent's question. Once chooses it (highlighted), and
+        again answers with it, as enter does in Claude Code; where it takes several, it
+        ticks it (or unticks it), and a answers with those ticked."""
+        if not (pr := self.selected_pr()):
+            return
+        state = self.session.state(pr)
+        if not (question := state.question()) or number > len(options := labels(question)):
+            return
+        if question.get("multiSelect"):
+            state.ticked ^= {number}
+            self.session.show_decision()
+            return
+        offer = ("answer", f"Answer “{options[number - 1]}”")
+        self._press(pr, str(number), offer, args=str(number))
+
+    def _press(self, pr: PR, key: str, offer: tuple[str, str], args: str = "") -> None:
+        """a, x and an option's number take two presses, so a stray one (meant for the
+        prompt, say) does nothing. The first says in the box what the second does; any
+        other key, or a few seconds, takes it back. The second does it, if the box offers
+        the same still."""
         command, label = offer
         if not command or pr.gh_state != GHState.OPEN:  # nothing to do now (the agent's at it)
             self._disarm()
             return
-        if self._armed == _Armed(key, command, str(pr.ref), self.purr_app.keys_pressed - 1):
+        pressed = self.purr_app.keys_pressed
+        if self._armed == _Armed(key, command, str(pr.ref), pressed - 1, args):
             self._disarm()
-            self.decide(pr, command, "")
+            self.decide(pr, command, args)
             return
         self._disarm()
-        self._armed = _Armed(key, command, str(pr.ref), self.purr_app.keys_pressed)
-        self.session.state(pr).armed = f"{key} again: {label[:1].lower()}{label[1:]}"
+        self._armed = _Armed(key, command, str(pr.ref), pressed, args)
+        state = self.session.state(pr)
+        state.armed, state.pressed = f"{key} again: {label[:1].lower()}{label[1:]}", key
         self._arm_timer = self.set_timer(ARM_SECONDS, self._disarm)
         self.purr_app.on_key_pressed = self._key_pressed
         self.session.show_decision()
@@ -348,7 +372,7 @@ class PRKeys(PurrView):
             self._arm_timer.stop()
         self.purr_app.on_key_pressed = None
         if state := self.purr_app.sessions.get(armed.ref):
-            state.armed = ""
+            state.armed, state.pressed = "", ""
         if self.still_here():
             self.session.show_decision()
 
@@ -455,8 +479,11 @@ class PRKeys(PurrView):
 
     async def _allow(self, typed: "_Typed") -> None:
         """What the agent asks: once; or, /allow always, from now on (in this repo or
-        everywhere: you choose)."""
-        if typed.args == "always":
+        everywhere: you choose). Its questions take your answers instead."""
+        if typed.state.ask and typed.state.ask.questions:
+            why = "Answer it: its number, or write your own. /deny skips it"
+            self.notify(why, severity="warning")
+        elif typed.args == "always":
             await self._always(typed.state)
         elif typed.args:
             self.notify("Say /allow, or /allow always", severity="warning")
@@ -480,6 +507,27 @@ class PRKeys(PurrView):
             return
         where = f"in {repo}" if scope == "repo" else "everywhere"
         self.notify(f"Allowed from now on, {where}: {answered.rule}")
+
+    async def _pick_answer(self, typed: "_Typed") -> None:
+        """The option whose number you pressed twice, or those ticked (a a)."""
+        await self.answer_question(typed.pr, typed.args or typed.state.picked())
+
+    async def answer_question(self, pr: PR, text: str) -> None:
+        """What you wrote, as your answer to the agent's question you're on (a number
+        picks that option); once you've answered them all, they go to it."""
+        state = self.session.state(pr)
+        if not (ask := state.ask) or not (question := state.question()):
+            return
+        state.answers[question["question"]] = answer_to(question, text)
+        state.ticked = set()
+        if len(state.answers) < len(ask.questions):
+            self.session.show_decision()  # the next one
+            return
+        answered = dict(state.answers)
+        request = AnswerPermission(request_id=ask.request_id, allow=True, answers=answered)
+        if await self.purr_app.try_request(request) is None:
+            state.answers = {}  # to answer again, if it still asks
+            self.session.show_decision()
 
     async def _answer(self, state: SessionState, allow: bool) -> None:
         assert state.ask
@@ -595,6 +643,7 @@ class PRKeys(PurrView):
     # What each decision does (they're listed, with their help, in
     # purr.tui.commands.DECISIONS). A new one: its method here, and a line in each.
     _DECISIONS = {
+        "answer": _pick_answer,  # the agent's question: its options' numbers, a (no command)
         "approve": _approve,
         "request-changes": _post_proposed,
         "comment": _post_proposed,

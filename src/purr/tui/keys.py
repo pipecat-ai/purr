@@ -28,6 +28,12 @@ REPO_KEYS = {
     "always": Binding("A", "always", "Always allow", show=False),
     "dismiss": Binding("x", "dismiss", "Dismiss", show=False),
     "merge": Binding("m", "merge", "Merge", show=False),
+    # The agent's question: an option, by its number (twice; or ticked, where it takes
+    # several, and a answers). The box says so.
+    **{
+        f"pick({n})": Binding(str(n), f"pick({n})", "Answer the agent's question", show=False)
+        for n in range(1, 10)
+    },
     "move(1)": Binding("n", "move(1)", "Next", group=_NEXT),
     "move(-1)": Binding("p", "move(-1)", "Previous", group=_NEXT),
     "diff": Binding("d", "diff", "Diff"),
