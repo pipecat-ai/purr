@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.10.0] - 2026-12-04
+
+### Added
+
+- When the agent asks you a question, the decision box shows it with its
+  options numbered. Press an option's number to choose it, and again to answer.
+  If the question takes several options, press each number to tick it, then `a
+  a`. You can also write your own answer in the prompt. If the agent asks
+  several questions, the box shows them one at a time. `x x` skips them. The
+  transcript shows each question and what you answered. Before, the box only
+  offered to allow it, and the agent never got an answer.
+  (PR [#122](https://github.com/pipecat-ai/purr/pull/122))
+
+### Removed
+
+- `1`–`9` no longer open a repo by its number, and the repo list no longer
+  numbers its repos. The keys answer the agent's questions now. `ctrl+p` or the
+  repo list finds a repo, and `0` still goes home.
+  (PR [#122](https://github.com/pipecat-ai/purr/pull/122))
+
 ## [0.9.0] - 2026-12-03
 
 ### Added
