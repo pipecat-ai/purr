@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.11.0] - 2026-12-04
+
+### Changed
+
+- Full reviews are faster: one agent does the review instead of several. It
+  holds the PR to the repo's review skill, such as Pipecat's `code-review`, but
+  no longer runs the skill's agents. The agent starts more only for checks it
+  finds it needs, and says why. A new deep review runs several agents in
+  parallel, as full reviews did before. The lead picks it only for big or risky
+  PRs, and `/review deep` asks for one.
+  (PR [#124](https://github.com/pipecat-ai/purr/pull/124))
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
