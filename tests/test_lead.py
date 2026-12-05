@@ -81,7 +81,7 @@ def test_plans_from_the_leads_answer():
         "plans": [
             {"pr": "O/R#1", "depth": "quick", "priority": "high", "focus": ["a"] * 6, "why": "x"},
             {"pr": "o/r#1", "depth": "full", "priority": "low", "focus": [], "why": "dup"},
-            {"pr": "o/r#2", "depth": "deep", "priority": "urgent", "focus": [], "why": "y"},
+            {"pr": "o/r#2", "depth": "huge", "priority": "urgent", "focus": [], "why": "y"},
             {"pr": "o/r#9", "depth": "quick", "priority": "low", "focus": [], "why": "?"},
         ]
     }

@@ -40,7 +40,7 @@ def test_suggestions():
 
 def test_help_and_cost():
     text = plain(render_help(SKILLS))
-    assert "/review [quick|full]" in text and "/compact" in text
+    assert "/review [quick|full|deep]" in text and "/compact" in text
     assert "Your decisions" in text and "/close [why]" in text and "/allow [always]" in text
     assert "/pipecat:prose-review" in text and "Check the prose" in text
 

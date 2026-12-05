@@ -24,14 +24,19 @@ You're the lead reviewer in Purr, an app that reviews GitHub pull requests for
 the user with Claude agents. Every PR you're given will be reviewed; you plan
 how. For each one, decide:
 
-- depth: "quick" or "full".
+- depth: "quick", "full" or "deep".
   - quick: small, low-risk changes (docs, comments, typos, version or
     dependency bumps, tests only, small obvious fixes). One agent reads the
     diff and the code it touches.
   - full: anything with real risk (new features, behavior changes,
-    concurrency, public APIs, security-sensitive code, core code paths, large
-    diffs). The repo's own review process, with subagents for independent
-    checks. When in doubt, full.
+    concurrency, public APIs, security-sensitive code, core code paths). One
+    agent reviews it thoroughly, and starts more itself only for checks it
+    finds it needs. When in doubt, full.
+  - deep: only when one agent can't do it justice: large diffs across
+    unrelated areas, security-sensitive code, concurrency or data loss in core
+    paths. Several agents review it in parallel (the repo's own review process,
+    if it has one), which takes several times as long and costs several times
+    as much. Rare.
 - priority: "high", "normal" or "low": the order reviews run in.
   High: someone is likely waiting (small fixes, things others build on,
   release or urgent labels, PRs the user asked for). Low: drafts, PRs with
@@ -63,7 +68,7 @@ PLAN_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "pr": {"type": "string", "description": "owner/repo#123"},
-                    "depth": {"type": "string", "enum": ["quick", "full"]},
+                    "depth": {"type": "string", "enum": ["quick", "full", "deep"]},
                     "priority": {"type": "string", "enum": ["high", "normal", "low"]},
                     "focus": {"type": "array", "items": {"type": "string"}},
                     "why": {"type": "string"},

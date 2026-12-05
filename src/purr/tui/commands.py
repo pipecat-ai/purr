@@ -26,10 +26,8 @@ class Command:
 
 PURR_COMMANDS = [
     Command("help", "", "What you can type here"),
-    Command(
-        "review", "[quick|full]", "Start over: a fresh review, planned by the lead unless you say"
-    ),
-    Command("clear", "[quick|full]", "Same as /review: a fresh review, in a new conversation"),
+    Command("review", "[quick|full|deep]", "Start over: a fresh review, the lead's unless you say"),
+    Command("clear", "[quick|full|deep]", "Same as /review: a fresh review, in a new conversation"),
     Command("model", "[name|default]", "The model for this PR's conversation (it sticks)"),
     Command("cost", "", "What this PR's reviews and questions cost, and how long they took"),
     Command("shell", "", "A shell in the PR's worktree, to run things yourself (same as !)"),
