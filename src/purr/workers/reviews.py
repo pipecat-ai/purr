@@ -89,6 +89,7 @@ from purr.review.agent import (
     thought_headline,
     tools_note,
 )
+from purr.review.plan import runs_skill
 from purr.review.questions import questions_in
 from purr.review.skills import repo_skills, review_skills
 from purr.review.tools import TOOLS_VERSION
@@ -122,9 +123,16 @@ def rereviewable(pr: PR | None, review: Review | None) -> bool:
     )
 
 
-def _follows_skill(kind: str, plan: ReviewPlan) -> bool:
-    """Whether a run follows the repo's review skill: not a quick review or re-review."""
+def _uses_skill(kind: str, plan: ReviewPlan) -> bool:
+    """Whether a run uses the repo's review skill: its process (deep) or its bar (full);
+    not a quick review or re-review."""
     return not (kind in _COMPARED and plan.depth == Depth.QUICK)
+
+
+def _started_with(run: "_Run") -> str | None:
+    """The repo skill a review starts with, as a slash command: a deep one's, which runs
+    the skill's process. A full one holds the PR to its bar instead (see runs_skill)."""
+    return run.skill if runs_skill(run.plan) else None
 
 
 def _metrics(result: AgentResult) -> dict:
@@ -149,7 +157,7 @@ class _Run:
     plan: ReviewPlan
     prompt: str
     resume: bool
-    skill: str | None  # the repo skill it follows
+    skill: str | None  # the repo's review skill it uses: its process, or its bar
     id: int = 0  # the store's, once it's recorded
     plugin: Path | None = None  # the repo's skills and agents, if they loaded
     submitted: dict = field(default_factory=dict)  # the agent's summary and findings
@@ -217,8 +225,9 @@ class ReviewWorker(BaseWorker):
       keeps Claude Code's suggested rule (see :mod:`purr.review.rules`). When
       the agent asks you questions, the request has them, and the job's
       ``answers`` answer them (see :mod:`purr.review.questions`).
-    - A full review follows the repo's own review skill when it has one (see
-      :mod:`purr.review.skills`): one clearly for reviewing PRs is chosen
+    - A full or deep review uses the repo's own review skill when it has one
+      (see :mod:`purr.review.skills`): a deep one runs it, agents and all; a
+      full one holds the PR to its bar. One clearly for reviewing PRs is chosen
       without asking (:class:`SkillChosen`); otherwise, if some skills may be,
       a :class:`SkillQuestion` asks you once and the review waits a while for
       a ``ChooseReviewSkill {repo, skill}`` answer. ``ListReviewSkills {repo}``
@@ -326,7 +335,7 @@ class ReviewWorker(BaseWorker):
         """Have a finished review look at the PR's new commits, in the same session.
 
         ``plan`` is what the lead planned for it (default: the review's last
-        plan); a quick one doesn't follow the repo's review skill. Returns
+        plan); only a deep one runs the repo's review skill again. Returns
         whether a re-review started.
         """
         async with self._start_lock:
@@ -338,7 +347,7 @@ class ReviewWorker(BaseWorker):
                 await self._store.set_review_plan(review.id, plan)
                 review.plan = plan
             plan = review.plan or ReviewPlan()
-            skill = review.skill if _follows_skill("rereview", plan) else None
+            skill = review.skill if runs_skill(plan) else None
             prompt = rereview_prompt(review.head_sha, pr.head_sha, skill)
             if news := await self._news(pr):
                 prompt = news_note(news) + prompt
@@ -585,7 +594,7 @@ class ReviewWorker(BaseWorker):
             plan=plan,
             prompt=prompt,
             resume=kind != "review",
-            skill=review.skill if _follows_skill(kind, plan) else None,
+            skill=review.skill if _uses_skill(kind, plan) else None,
             superseded=list(superseded),
         )
         run.task = self.create_task(self._run(run), f"{self}::review::{pr.ref}")
@@ -723,10 +732,10 @@ class ReviewWorker(BaseWorker):
         run.plugin = await self._repo_plugin(run.ref.repo)
         if run.kind != "review":
             return
-        follows = _follows_skill(run.kind, run.plan)
-        run.skill = await self._choose_skill(run.ref, run.plugin) if follows else None
+        uses = _uses_skill(run.kind, run.plan)
+        run.skill = await self._choose_skill(run.ref, run.plugin) if uses else None
         await self._store.set_review_followed(run.review.id, run.skill)
-        run.prompt = review_prompt(run.pr, run.skill)
+        run.prompt = review_prompt(run.pr, _started_with(run))
 
     async def _run_agent(self, run: _Run) -> AgentResult:
         """Check out the PR and run the agent in its worktree."""
@@ -739,7 +748,7 @@ class ReviewWorker(BaseWorker):
         if run.resume and not await asyncio.to_thread(exists, session_id, worktree):
             # It never really started: begin again, under the same session ID.
             run.resume = False
-            run.prompt = review_prompt(run.pr, run.skill)
+            run.prompt = review_prompt(run.pr, _started_with(run))
         if run.kind in _COMPARED:
             run.prompt = await self._compared(run) + run.prompt
         run.prompt = await self._tools_known(run) + run.prompt

@@ -49,6 +49,7 @@ from purr.models import (
     PRRef,
     PRState,
     Reply,
+    ReviewPlan,
     ReviewStatus,
 )
 from purr.review.agent import RESUME_PROMPT, tools_note
@@ -958,7 +959,9 @@ CODE_REVIEW = {"code-review": "Automated code review for pull requests"}
 UNCLEAR = {"prose-review": "Check the prose", "security-review": "Look for security problems"}
 
 
-async def test_a_clear_review_skill_is_followed_without_asking(make, tmp_path):
+async def test_a_clear_review_skill_is_used_without_asking(make, tmp_path):
+    """A full review holds the PR to the skill's bar: the agent has the skill, but the
+    review doesn't start with it (it would start the skill's agents). A deep one does."""
     s = await make()
     s.repos.repo_plugin = make_plugin(tmp_path / "plugin", CODE_REVIEW)
     await s.store.upsert_pr(make_pr())
@@ -966,21 +969,40 @@ async def test_a_clear_review_skill_is_followed_without_asking(make, tmp_path):
     await s.client.request(StartReview(pr=REF))
     await eventually(lambda: s.client.of(ReviewFinished))
     [run] = s.agent.runs
-    assert run["prompt"] == "/pipecat:code-review https://github.com/pipecat-ai/pipecat/pull/2841"
-    assert run["skill"] == "pipecat:code-review"
+    assert run["prompt"].startswith("Review pipecat-ai/pipecat#2841")
+    assert run["skill"] == "pipecat:code-review" and run["plan"].depth == Depth.FULL
     assert not s.client.of(SkillQuestion)
     [chosen] = s.client.of(SkillChosen)
     assert (chosen.skill, chosen.chosen_by) == ("pipecat:code-review", "purr")
     assert await s.store.review_skill(REF.repo) == "pipecat:code-review"
     assert (await s.store.latest_review(REF)).skill == "pipecat:code-review"
 
-    # Re-reviews follow it again; it's chosen once.
+    # Re-reviews use it again; it's chosen once. A full one holds to its bar again...
+    worker = s.runner.get_worker(REVIEW_WORKER)
     await s.store.upsert_pr(make_pr(assigned_to_me=True, head_sha="def456"))
-    await s.runner.get_worker(REVIEW_WORKER).rereview(REF)
+    await worker.rereview(REF)
     await eventually(lambda: len(s.agent.runs) == 2)
     assert s.agent.runs[1]["skill"] == "pipecat:code-review"
-    assert "pipecat:code-review" in s.agent.runs[1]["prompt"]
+    assert "pipecat:code-review" not in s.agent.runs[1]["prompt"]
+    # ...and a deep one runs it again.
+    await s.store.upsert_pr(make_pr(assigned_to_me=True, head_sha="0a1b2c"))
+    await worker.rereview(REF, plan=ReviewPlan(Depth.DEEP))
+    await eventually(lambda: len(s.agent.runs) == 3)
+    assert s.agent.runs[2]["skill"] == "pipecat:code-review"
+    assert "following the pipecat:code-review skill's process" in s.agent.runs[2]["prompt"]
     assert len(s.client.of(SkillChosen)) == 1
+
+
+async def test_a_deep_review_starts_with_the_repos_review_skill(make, tmp_path):
+    s = await make()
+    s.repos.repo_plugin = make_plugin(tmp_path / "plugin", CODE_REVIEW)
+    await s.store.upsert_pr(make_pr())
+
+    await s.client.request(StartReview(pr=REF, plan=ReviewPlan(Depth.DEEP)))
+    await eventually(lambda: s.client.of(ReviewFinished))
+    [run] = s.agent.runs
+    assert run["prompt"] == "/pipecat:code-review https://github.com/pipecat-ai/pipecat/pull/2841"
+    assert run["skill"] == "pipecat:code-review"
 
 
 async def test_you_are_asked_when_its_not_clear_and_the_review_waits(make, tmp_path):

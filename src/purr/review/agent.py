@@ -47,11 +47,11 @@ from purr.claude import log_stderr
 from purr.git import BaseCompared, Overlap
 from purr.models import PR, ActionKind, Finding, Quote, Remark, Reply, ReviewPlan, Severity
 from purr.review.instructions import ReviewInstructions
-from purr.review.plan import plan_section
+from purr.review.plan import plan_section, runs_skill
 from purr.review.policy import GITHUB_DENY_RULES, github_write
 from purr.review.questions import SKIPPED, UNANSWERED, questions_in
 from purr.review.rules import RepoRules, rule_texts
-from purr.review.skills import skill_prompt, skill_section
+from purr.review.skills import skill_bar_section, skill_prompt, skill_section, skill_text
 from purr.review.tools import (
     GET_REVIEW_THREADS,
     PROPOSE_ACTION,
@@ -371,8 +371,18 @@ def pushed_prompt(commit: str) -> str:
     )
 
 
+def _skill_part(repo: str, skill: str | None, plan: ReviewPlan | None, plugin: Path | None) -> str:
+    """The repo's review skill, if the review uses one: its process (a deep review, which
+    starts with it), or its bar (a full one, one agent doing the review)."""
+    if not skill:
+        return ""
+    if runs_skill(plan):
+        return skill_section(repo, skill)
+    return skill_bar_section(repo, skill, skill_text(plugin, skill))
+
+
 def review_prompt(pr: PR, skill: str | None = None) -> str:
-    """What starts a review: the repo's own review skill, if it has one Purr uses."""
+    """What starts a review: the repo's own review skill, if it runs it (a deep one)."""
     if skill:
         return skill_prompt(skill, pr.url)
     return f'Review {pr.repo}#{pr.number}: "{pr.title}" by {pr.author} ({pr.url}).'
@@ -1215,7 +1225,7 @@ class ClaudeReviewAgent:
             system_prompt={
                 "type": "preset",
                 "preset": "claude_code",
-                "append": self._system_prompt(pr, guidelines, skill, plan),
+                "append": self._system_prompt(pr, guidelines, skill, plan, plugin),
             },
             mcp_servers={PURR_SERVER: _purr_server(callbacks)},
             # The repo's own skills and agents, from its default branch.
@@ -1247,14 +1257,19 @@ class ClaudeReviewAgent:
         )
 
     def _system_prompt(
-        self, pr: PR, guidelines: str, skill: str | None, plan: ReviewPlan | None
+        self,
+        pr: PR,
+        guidelines: str,
+        skill: str | None,
+        plan: ReviewPlan | None,
+        plugin: Path | None,
     ) -> str:
         """What Purr adds to Claude Code's system prompt: how to review, and what to hold
         the PR to."""
         return (
             INSTRUCTIONS.format(repo=pr.repo, number=pr.number)
             + guidelines_section(pr.repo, guidelines)
-            + (skill_section(pr.repo, skill) if skill else "")
+            + _skill_part(pr.repo, skill, plan, plugin)
             + (plan_section(plan) if plan else "")
             + (YOURS_SECTION if pr.authored else "")
             + (self._instructions.for_repo(pr.repo) if self._instructions else "")

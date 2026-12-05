@@ -204,10 +204,13 @@ These work wherever you type: the prompt, a comment, a file in Purr's editor.
 
 ## 🔍 How reviews work
 
-- Purr first decides if a PR needs a quick or a full review.
+- Purr first decides if a PR needs a quick, full or deep review. Quick and full reviews
+  are one agent each. A full review's agent starts more only for checks it finds it needs.
+  Deep reviews, for big or risky PRs, run several agents in parallel.
 - Each review is a Claude agent working on a checkout of the PR.
 - It follows the repo's `CLAUDE.md` or `AGENTS.md`, and your `review.md` and `code.md`.
-- Full reviews use the repo's review skill if it has one (Pipecat's is `code-review`).
+- Full reviews hold the PR to the repo's review skill if it has one (Pipecat's is
+  `code-review`). Deep reviews run it, with all its agents.
 - Each review and re-review first fetches the PR's base. The agent is told what landed
   since the PR branched, whether the PR still merges, and which other open PRs change the
   same files.

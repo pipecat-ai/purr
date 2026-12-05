@@ -692,10 +692,11 @@ class PRSession(Vertical):
         self.query_one(RichLog).write(render_help(await self._load_skills(ref.repo)))
 
     async def _review_again(self, ref: PRRef, args: str) -> None:
-        """/review and /clear: start over with a fresh review, quick or full if you say."""
+        """/review and /clear: start over with a fresh review, quick, full or deep if you
+        say."""
         log = self.query_one(RichLog)
-        if args not in ("", "quick", "full"):
-            log.write(Text("Say /review, /review quick or /review full.", style="yellow"))
+        if args and args not in Depth._value2member_map_:
+            log.write(Text("Say /review, or /review quick, full or deep.", style="yellow"))
             return
         depth = Depth(args) if args else None
         errors = (await self.purr_app.bus.request(PlanReviews(prs=[ref], depth=depth))).errors

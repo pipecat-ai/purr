@@ -7,9 +7,12 @@ reviews follow it; when it's less clear (a skill with "review" in its name that
 doesn't say it's for PRs, or several of them), the user is asked once. Either
 way the choice is kept per repo, and the user can change it.
 
-A review follows a skill by starting with it as a slash command
+A deep review runs the skill: it starts with it as a slash command
 (``/pipecat:code-review <PR URL>``), the way you'd run it in Claude Code. That
-works for skills the model may not invoke on its own too.
+works for skills the model may not invoke on its own too. A full review holds the
+PR to the skill's bar instead: its text is in the agent's instructions, but not its
+process, so one agent does the review rather than the skill's several (pipecat's
+starts seven or more, in waves, each waiting for its slowest).
 """
 
 import json
@@ -89,8 +92,7 @@ def repo_skills(plugin: Path | None) -> list[RepoSkill]:
         return []
     found: list[tuple[str, dict]] = []  # (name, frontmatter)
     for path in sorted(plugin.glob("skills/*/SKILL.md")):
-        meta = _frontmatter(path)
-        found.append((str(meta.get("name") or path.parent.name), meta))
+        found.append((_skill_name(path), _frontmatter(path)))
     for path in sorted(plugin.glob("commands/*.md")):
         found.append((path.stem, _frontmatter(path)))
     return [
@@ -113,6 +115,26 @@ def review_skills(plugin: Path | None) -> list[Skill]:
         if in_name or reviews_prs:
             skills.append(Skill(skill.name, skill.description, likely=in_name and reviews_prs))
     return sorted(skills, key=lambda skill: not skill.likely)
+
+
+def skill_text(plugin: Path | None, skill: str) -> str:
+    """What the skill says (its SKILL.md, or its command's file), without its frontmatter;
+    "" if it can't be read."""
+    if plugin is None:
+        return ""
+    short = skill.split(":", 1)[-1]
+    paths = [p for p in plugin.glob("skills/*/SKILL.md") if _skill_name(p) == short]
+    for path in [*paths, plugin / "commands" / f"{short}.md"]:
+        try:
+            return _FRONTMATTER.sub("", path.read_text(errors="replace"), count=1).strip()
+        except OSError:
+            continue
+    return ""
+
+
+def _skill_name(path: Path) -> str:
+    """A SKILL.md's skill's name: its frontmatter's, else its folder's."""
+    return str(_frontmatter(path).get("name") or path.parent.name)
 
 
 def skill_prompt(skill: str, url: str) -> str:
@@ -140,3 +162,25 @@ Purr:
 - Finish the way Purr's reviews always do: `submit_review` with the issues the
   skill kept as findings, then `propose_action`.
 - On later turns (new commits, the user's questions), keep to the skill's bar."""
+
+
+def skill_bar_section(repo: str, skill: str, text: str) -> str:
+    """How a full review holds the PR to the repo's review skill, as a system prompt
+    section: the skill's bar, but not its process ("" if its text couldn't be read)."""
+    if not text:
+        return ""
+    return f"""
+
+## {repo}'s own review skill: its bar, not its process
+
+The repo's maintainers review PRs with its `/{skill}` skill, below. Hold this review
+to its bar: what it says is worth flagging, and what isn't. Don't follow its process:
+do the review yourself, without starting its agents (the plan below says when more
+are worth it), and skip its checks on whether to review at all and its steps for
+posting. Don't post anything to GitHub: finish the way Purr's reviews always do,
+`submit_review` with the issues that meet its bar as findings, then `propose_action`.
+Purr posts once the user approves.
+
+<skill>
+{text}
+</skill>"""

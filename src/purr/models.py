@@ -375,7 +375,8 @@ class Depth(StrEnum):
     """How deep a review goes (see :class:`ReviewPlan`)."""
 
     QUICK = "quick"  # one agent: the diff and the code it touches
-    FULL = "full"  # the repo's review process, with subagents for independent checks
+    FULL = "full"  # one agent, thorough; more only for checks it finds it needs
+    DEEP = "deep"  # several in parallel: the repo's review process, or independent checks
 
 
 class Priority(StrEnum):
@@ -395,7 +396,7 @@ class ReviewPlan:
     """What Purr's lead decided a PR's review needs (see :mod:`purr.lead`).
 
     Parameters:
-        depth: Quick or full.
+        depth: Quick, full or deep.
         priority: Where it goes in line.
         focus: What the review should look at hardest, specific to the PR.
         why: One line for the user: why this depth and priority.
