@@ -5,7 +5,10 @@ tests' fakes, and a scripted agent here), and Purr's config and data go in a
 temporary directory. Each step is a screenshot (Textual's SVG), rendered to PNG
 with headless Chrome and put together with ImageMagick.
 
-    uv run python scripts/record_demo.py [purr.gif]
+    uv run python scripts/record_demo.py [purr.gif] [version]
+
+The version is the one the GIF shows: the release it's for (0.12.0). Without one,
+this build's, without its dev part (0.6.1.dev14: 0.6.1).
 
 Needs ``google-chrome`` (or ``chromium``) and ``magick`` on your PATH.
 """
@@ -30,11 +33,14 @@ sys.path.insert(0, str(ROOT))
 
 import purr  # noqa: E402
 
-# The version the GIF shows: this build's, without its dev part (0.6.1.dev14: 0.6.1).
-purr.__version__ = re.sub(r"\.dev\d+.*$", "", purr.__version__)
+# The version the GIF shows (see above), set before the modules that show it are imported.
+purr.__version__ = (
+    sys.argv[2] if len(sys.argv) > 2 else re.sub(r"\.dev\d+.*$", "", purr.__version__)
+)
 
 from loguru import logger  # noqa: E402
 from rich.console import Console  # noqa: E402
+from textual.widgets import OptionList  # noqa: E402
 
 from purr.app import Purr  # noqa: E402
 from purr.config import Config  # noqa: E402
@@ -274,6 +280,12 @@ class DemoWriter(FakeWriter):
         await asyncio.sleep(1.5)
         return await super().submit_review(ref, **kwargs)
 
+    async def post_line_comment(self, ref, comment, *, commit_id):
+        """As the tests' writer does, said now (theirs is said on a fixed day)."""
+        url = await super().post_line_comment(ref, comment, commit_id=commit_id)
+        self.github.threads[-1]["comments"][-1]["at"] = ago(seconds=0)
+        return url
+
 
 class DemoPicker:
     """The lead, choosing what's up next as it might: UP_NEXT."""
@@ -411,7 +423,9 @@ async def story(app: PurrApp, record: Recorder) -> None:
     await app.main.repos.reload()
     await record.shot(2.5)  # home: your repos, yours, what needs you, what's up next
 
-    await pilot.press("1")
+    repos = app.main.repos.query_one(OptionList)  # enter opens the repo highlighted
+    await until(pilot, lambda: repos.has_focus and repos.highlighted is not None)
+    await pilot.press("enter")
     app.main.repo.select(f"{REPO}#{FIX}", repo=REPO)
     session = app.main.repo.session
     decision = session.query_one("#pr-decision")
@@ -468,6 +482,9 @@ async def story(app: PurrApp, record: Recorder) -> None:
     await pilot.press("escape")  # the list again
     await until(pilot, lambda: "Request changes?" in str(decision.render()))
     await record.shot(2.5)  # the agent's review: posting it is your call
+    await pilot.press("a")  # twice: the first says what the second does
+    await until(pilot, lambda: "a again" in str(decision.render()))
+    await record.shot(1.5)
     await pilot.press("a")
     working = session.query_one("#working")
     await until(pilot, lambda: "Posting…" in str(working.render()))
