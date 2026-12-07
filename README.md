@@ -13,7 +13,7 @@ to post. Nothing reaches GitHub until you approve it.
 It was first built to help review the pull requests sent to
 [Pipecat](https://github.com/pipecat-ai/pipecat).
 
-![Purr: your repos, a review that needs you, what's up next and why, a question to the agent, a comment on a line of the diff, and posting the review](https://raw.githubusercontent.com/pipecat-ai/purr/main/purr.gif)
+![Purr: your repos, a review that needs you, the PRs the repo chat finds about speech services, what's up next and why, a question to the agent, a comment on a line of the diff, and posting the review](https://raw.githubusercontent.com/pipecat-ai/purr/main/purr.gif)
 
 ## ✨ What it does
 
