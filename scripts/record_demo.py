@@ -262,6 +262,15 @@ ANSWER = [
 ]  # fmt: skip
 
 
+# The repo chat: a question about the repo's PRs, the PRs it finds, and its answer.
+QUESTION = "list PRs related to speech services"
+FOUND = [7008, 7004, 7002]
+FOUND_SAYS = (
+    "Three: Deepgram Flux STT, Gemini Live's models and Sarvam TTS voices. #7008 is "
+    "under review; the other two are up next."
+)
+
+
 class DemoSuggester(FakeSuggester):
     """What you might ask next: a question first, then a nudge to wrap it up."""
 
@@ -333,6 +342,29 @@ class DemoAgent:
         return AgentResult()
 
 
+class DemoChatAgent:
+    """The repo chat, finding the PRs about speech services (FOUND) and saying so."""
+
+    def __init__(self):
+        self.entries: dict[str, list[dict]] = {}
+
+    def session_exists(self, session_id, cwd):
+        return session_id in self.entries
+
+    def history(self, session_id, cwd):
+        return list(self.entries.get(session_id, []))
+
+    async def run(self, *, session_id, prompt, callbacks, **_):
+        said = self.entries.setdefault(session_id, [])
+        said.append({"kind": "user", "text": prompt})
+        await asyncio.sleep(1.5)  # long enough to see it at work
+        await callbacks.show_prs(FOUND, False)
+        answer = {"kind": "text", "text": FOUND_SAYS}
+        said.append(answer)
+        await callbacks.on_message(answer)
+        return AgentResult(text=FOUND_SAYS, cost_usd=0.02, turns=2)
+
+
 def _request_changes():
     from purr.models import ActionKind
 
@@ -401,6 +433,7 @@ def make_app() -> tuple[PurrApp, FakeGitHub]:
         config,
         github=github,
         agent=DemoAgent(),
+        chat=DemoChatAgent(),
         repos=repos,
         writer=DemoWriter(github),
         lead=FakeLead(),
@@ -433,7 +466,24 @@ async def story(app: PurrApp, record: Recorder) -> None:
     await until(pilot, lambda: "Request changes?" in str(decision.render()))
     await record.shot(3.5)  # the list, grouped, and the review that needs you
 
-    # Down the list: a review at work, then the first PR up next, and why. Chosen by
+    # The repo chat (g): the PRs about something, and the list has just those.
+    repo = app.main.repo
+    await pilot.press("g")
+    await record.shot(0.8)
+    await record.type(QUESTION)
+    await pilot.press("enter")
+    chat_working = repo.chat.query_one("#chat-working")
+    await until(pilot, lambda: chat_working.display)
+    await pilot.pause(0.6)
+    await record.shot(1.2)  # at work
+    await until(pilot, lambda: "under review" in _chat(app) and not chat_working.display)
+    await until(
+        pilot, lambda: "3 found by the chat" in str(repo.query_one("#prs-pane").border_title)
+    )
+    await record.shot(4.0)  # what it found, and why they matter
+    await pilot.press("escape")  # to the list, which still has just those
+
+    # Down them: a review at work, then the first PR up next, and why. Chosen by
     # number, not by counting n presses: the groups' order can change.
     header = session.query_one("#pr-header")
     for number, says, seconds in [(7008, "Reviewing", 1.0), (7004, "Up next:", 3.5)]:
@@ -441,12 +491,14 @@ async def story(app: PurrApp, record: Recorder) -> None:
         await until(pilot, lambda n=number: getattr(session.pr, "number", None) == n)
         await until(pilot, lambda s=says: s in plain(header))
         await record.shot(seconds)
+    await pilot.press("escape")  # every PR again
+    await until(pilot, lambda: not repo._found.get(REPO))
     app.main.repo.select(f"{REPO}#{FIX}", repo=REPO)  # back to the review that needs you
     await until(pilot, lambda: getattr(session.pr, "number", None) == FIX)
     await until(pilot, lambda: "Request changes?" in str(decision.render()))
+    await record.shot(1.5)
 
     await pilot.press("d")  # the diff, zoomed: all of it, to read
-    repo = app.main.repo
     view = repo.query_one(DiffView)
     await until(pilot, lambda: repo.diff_shown and len(view._rows) > 2)
     await record.shot(2.0)
@@ -500,6 +552,12 @@ async def move_to(record: Recorder, view: DiffView, *, new: int) -> None:
     while view.cursor != target:
         await record.pilot.press("down" if view.cursor < target else "up")
         await record.shot(0.1)
+
+
+def _chat(app: PurrApp) -> str:
+    """What the repo chat shows, its lines joined."""
+    log = app.main.repo.chat.query_one("#chat-transcript")
+    return " ".join(" ".join(strip.text for strip in log.lines).split())
 
 
 def _transcript(app: PurrApp) -> str:
