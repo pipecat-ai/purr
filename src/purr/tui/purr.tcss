@@ -79,7 +79,7 @@
 /* The repo chat, under the list: the same size always, empty or not, in rows (a share of
    the column would change with the footer's lines); what's been said above its prompt. */
 #repo-chat {
-    height: 12;
+    height: 14;
     max-height: 40%;  /* small terminals: the list's room first */
 }
 

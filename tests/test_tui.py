@@ -918,7 +918,7 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         repo = app.main.repo
         # The chat's box is the same size, empty or not, whatever the footer's lines.
         box = repo.chat.outer_size.height
-        assert box == 12 and repo.chat.query_one("#chat-transcript").display
+        assert box == 14 and repo.chat.query_one("#chat-transcript").display
         # g: to the chat's prompt, from the list (or the PR's pane).
         await pilot.press("g")
         assert focused(app) == "chat-prompt"
