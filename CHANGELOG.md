@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.12.0] - 2026-12-07
+
+### Added
+
+- A chat about each repo's PRs, under the PR list (`g`). Ask which PRs change a
+    part of the code or wait on you: the list shows the ones it finds. Ask it
+  to
+    review them, and it marks them for `r`. It only reads.
+  (PR [#127](https://github.com/pipecat-ai/purr/pull/127))
+
+### Fixed
+
+- A click on a PR in the list now only selects it. It no longer moves you to
+  the
+    PR's prompt: press enter for that.
+  (PR [#126](https://github.com/pipecat-ai/purr/pull/126))
+
 ## [0.11.0] - 2026-12-04
 
 ### Changed
