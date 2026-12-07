@@ -167,6 +167,7 @@ async def test_claude_codes_stderr_never_reaches_your_terminal(monkeypatch, tmp_
     """Left to the SDK, it goes to the terminal under Purr's screen (and shows the cursor)."""
     import pytest
 
+    import purr.chat
     import purr.claude
     import purr.lead
     import purr.review.agent
@@ -191,6 +192,7 @@ async def test_claude_codes_stderr_never_reaches_your_terminal(monkeypatch, tmp_
 
     monkeypatch.setattr(purr.claude, "query", query)
     monkeypatch.setattr(purr.review.agent, "ClaudeSDKClient", Client)
+    monkeypatch.setattr(purr.chat, "ClaudeSDKClient", Client)
     pr = PR(repo="a/b", number=1, title="t", author="x", url="u", head_sha="h", updated_at="")
     with pytest.raises(Stop):
         await purr.lead.ClaudeLead().plan("notes")
@@ -202,7 +204,12 @@ async def test_claude_codes_stderr_never_reaches_your_terminal(monkeypatch, tmp_
         await purr.review.agent.ClaudeReviewAgent().run(
             pr=pr, worktree=tmp_path, session_id="s", resume=False, prompt="p", callbacks=None
         )
-    assert seen == [log_stderr] * 4
+    with pytest.raises(Stop):
+        await purr.chat.ClaudeChatAgent().run(
+            repo="a/b", cwd=tmp_path, session_id="s", resume=False, prompt="p", callbacks=None,
+            inbox=None,
+        )  # fmt: skip
+    assert seen == [log_stderr] * 5
 
 
 async def test_a_run_waits_for_its_background_agents(monkeypatch, tmp_path):

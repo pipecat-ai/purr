@@ -14,33 +14,30 @@ from textual.widget import Widget
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import Option
 
+from purr.groups import GROUPS, TO_MERGE, UP_NEXT, WAITING, listed_group, waiting_on
 from purr.messages import FetchDetails, GetDiff, SkipUpNext
 from purr.models import PR, GHState, PRState, UpNext
+from purr.tui.chat import RepoChat
 from purr.tui.diffview import DiffPane
 from purr.tui.keys import REPO_KEYS
 from purr.tui.lists import (
     DONE_SHOWN,
     GROUP_GAP,
-    GROUPS,
     HEADING,
     ICONS,
     STYLES,
-    TO_MERGE,
-    UP_NEXT,
-    WAITING,
     PRGroup,
     PRList,
     blank,
-    group,
     heading,
     matches,
     pr_columns,
     pr_row,
     separated,
-    waiting_on,
 )
 from purr.tui.merge_box import settling
 from purr.tui.pr_keys import PRKeys
+from purr.tui.prompt import PromptArea
 from purr.tui.rows import Row
 from purr.tui.session import PRSession, needs_you_for, outcome_mark
 from purr.tui.theme import palette
@@ -72,10 +69,11 @@ class RepoView(PRKeys):
     # Its keys work from either pane; each pane binds the ones it shows first (pane_keys).
     BINDINGS = [
         # esc, a step back at a time: zoomed, both panes again (in the PR's pane, it stops
-        # the agent at work first, unless zoomed: see PRSession); then the marks go, the
-        # search, and it's home.
+        # the agent at work first, unless zoomed: see PRSession); then the marks go, what
+        # the chat found (every PR again), the search, and it's home.
         Binding("escape", "unzoom", "Zoom out"),
         Binding("escape,ctrl+g", "unmark", "Unmark"),  # while PRs are marked
+        Binding("escape", "show_all", "Show all"),  # while it lists what the chat found
         Binding("escape", "clear_search", "Clear search"),  # while there's a search
         Binding("escape", "back", "Home"),
         *REPO_KEYS.values(),
@@ -89,6 +87,7 @@ class RepoView(PRKeys):
         self._number_width = 5  # the widest "#6934" in the list
         self._search = ""
         self._searches: dict[str, str] = {}  # repo -> its search, kept until you clear it
+        self._found: dict[str, set[str]] = {}  # repo -> the PRs its chat found, listed alone
         self._selected: dict[str, str] = {}  # repo -> highlighted PR
         self._marked: set[str] = set()
         self._outcomes: dict = {}  # PRRef -> what its latest review found
@@ -103,9 +102,11 @@ class RepoView(PRKeys):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="main"):
-            with Vertical(id="prs-pane"):
-                yield SearchBox(id="search", placeholder="Search: number, title, author…")
-                yield PRList(id="prs")
+            with Vertical(id="left"):  # the list, and the repo chat under it
+                with Vertical(id="prs-pane"):
+                    yield SearchBox(id="search", placeholder="Search: number, title, author…")
+                    yield PRList(id="prs")
+                yield RepoChat(id="repo-chat")
             yield DiffPane(id="diff-pane")  # in the list's place, while it's shown (d)
             yield PRSession(id="session")
 
@@ -128,11 +129,16 @@ class RepoView(PRKeys):
     def _key(self) -> tuple:
         return (self.repo, self.purr_app.data_version)
 
+    @property
+    def chat(self) -> RepoChat:
+        return self.query_one(RepoChat)
+
     async def show(self, repo: str) -> None:
         if repo != self.repo:
             self.repo = repo
             self._set_search(self._searches.get(repo, ""))
             self.session.clear()  # not the last repo's PR while this one's loads
+            self.run_worker(self.chat.show(repo), group="chat", exclusive=True)
         await self.refresh_if_stale()
 
     async def reload(self) -> None:
@@ -156,13 +162,14 @@ class RepoView(PRKeys):
     def _list(self, at: str | None = None) -> None:
         """Draw the list: the PRs matching the search, grouped; the cursor ``at`` an option
         (by id), or else on the selected PR (or its folded group), or else the first PR."""
-        prs = [pr for pr in self._all if matches(pr, self._search)]
+        prs = [pr for pr in self._all if self._listed_now(pr)]
         groups = self._groups(prs)
         folded = self._folded_now()
         self._prs = {str(pr.ref): pr for g in groups if g.key not in folded for pr in g.prs}
         self._spinning = {str(pr.ref) for pr in prs if self._working(str(pr.ref))}
         self._marked &= {str(pr.ref) for pr in self._all}
         self._spinner.resume() if self._spinning else self._spinner.pause()
+        self._title()
         if prs:
             options = self._options(groups)
         elif self._all:
@@ -187,6 +194,39 @@ class RepoView(PRKeys):
             first = next((i for i, o in enumerate(options) if not o.disabled), None)
             option_list.highlighted = first if pr is None else pr
         self._show_highlighted()
+
+    def _listed_now(self, pr: PR) -> bool:
+        """It matches the search, and it's one the chat found, if it found some."""
+        found = self._found.get(self.repo or "")
+        return matches(pr, self._search) and (not found or str(pr.ref) in found)
+
+    def _narrowed(self) -> bool:
+        """Some PRs are left out (a search, or what the chat found): every group open."""
+        return bool(self._search or self._found.get(self.repo or ""))
+
+    def _title(self) -> None:
+        """The list's title: what the chat found, when it lists that alone."""
+        found = self._found.get(self.repo or "")
+        note = f" · {len(found)} found by the chat · esc shows all" if found else ""
+        self.query_one("#prs-pane").border_title = f"PRs{note}"
+
+    def show_found(self, repo: str, numbers: list[int], *, mark: bool) -> None:
+        """The repo chat found these PRs: the list has them alone (none: every PR again),
+        marked if ``mark``, for r to review them all."""
+        found = {f"{repo}#{number}" for number in numbers}
+        self._found[repo] = found
+        if repo != self.repo:
+            return  # another repo's: listed so when you're back there
+        if mark:
+            self._marked |= found
+        self._list()
+        self.refresh_bindings()  # esc: every PR again
+
+    def action_show_all(self) -> None:
+        """esc with what the chat found listed: every PR again."""
+        self._found.pop(self.repo or "", None)
+        self._list()
+        self.refresh_bindings()
 
     def _none_yet(self) -> str:
         """Why the list's empty: no PRs open in the repo, or none found so far."""
@@ -214,15 +254,12 @@ class RepoView(PRKeys):
 
     def _group(self, pr: PR) -> str:
         """Its group in the list: up next, if it's in the pool and the lead picked it."""
-        listed = group(pr)
-        return (
-            UP_NEXT if listed == PRState.NOT_REVIEWED and str(pr.ref) in self._up_next else listed
-        )
+        return listed_group(pr, set(self._up_next))
 
     def _latest_done(self, done: list[PR]) -> tuple[list[PR], str]:
         """Done PRs, latest first: only the latest few, unless searching, and a note saying so."""
         done = sorted(done, key=lambda pr: pr.state_at or "", reverse=True)
-        if len(done) <= DONE_SHOWN or self._search:
+        if len(done) <= DONE_SHOWN or self._narrowed():
             return done, ""
         # An older one you went to (an alert, ctrl+p) shows too.
         chosen = self._selected.get(self.repo)
@@ -432,8 +469,12 @@ class RepoView(PRKeys):
             return bool(self._marked) and not self.diff_shown
         if action == "clear_search":
             return bool(self._search) and not self.diff_shown
-        if action == "search":  # while typing, / is a slash
-            return not self.session.query_one("#prompt").has_focus
+        if action == "show_all":
+            return bool(self._found.get(self.repo or "")) and not self.diff_shown
+        if action == "chat":  # from the list or the PR's pane, not the diff
+            return not self.diff_shown and not isinstance(self.app.focused, PromptArea)
+        if action == "search":  # while typing (the PR's prompt, the chat's), / is a slash
+            return not isinstance(self.app.focused, PromptArea)
         if action == "skip":
             return self.on_up_next()
         if action == "approve":
@@ -480,12 +521,20 @@ class RepoView(PRKeys):
             self.action_toggle_group()
 
     def action_switch_pane(self) -> None:
-        """From the list (or its search, or the diff) to the PR's pane, and back."""
+        """From the list (or its search, the repo chat, or the diff) to the PR's pane, and
+        back to the list (or the diff)."""
         if not self.session.has_focus_within:
             if self.session.pr:  # the selected PR, or the last one (on a heading)
                 self.session.focus_transcript()
         elif self._left_pane.display:  # not while the PR's pane is zoomed
             self._focus_left()
+
+    def action_chat(self) -> None:
+        """g: to the repo chat's prompt (zoomed, both panes again first)."""
+        if not self.diff_shown and not self._left_pane.display:
+            self.action_zoom()
+        if not self.diff_shown:
+            self.chat.focus_prompt()
 
     # -- Search ---------------------------------------------------------------------
 
@@ -535,7 +584,7 @@ class RepoView(PRKeys):
         if self.query_one("#search").has_focus:
             self._leave_search()  # back to the list, the search kept; esc again goes home
             return
-        if not self.query_one("#prs-pane").display:
+        if not self.query_one("#left").display:
             self.action_zoom()  # both panes again, for next time
         self.query_one(PRList).focus()
         await self.purr_app.action_home()
@@ -544,7 +593,7 @@ class RepoView(PRKeys):
 
     def _folded_now(self) -> set[str]:
         """The groups folded in this repo; none while searching, so every match shows."""
-        return set() if self._search or not self.repo else self._folded.get(self.repo, set())
+        return set() if self._narrowed() or not self.repo else self._folded.get(self.repo, set())
 
     def _fold_of(self, ref: str | None) -> str | None:
         """The heading of the folded group a PR is in, if it is in one."""
@@ -555,7 +604,7 @@ class RepoView(PRKeys):
     def on_heading(self) -> bool:
         """Whether the cursor's on a group's heading, to fold or open (not while searching:
         every match shows)."""
-        return self._heading_here() is not None and not self._search
+        return self._heading_here() is not None and not self._narrowed()
 
     def _heading_here(self) -> str | None:
         option = self.query_one(PRList).highlighted_option
@@ -625,7 +674,7 @@ class RepoView(PRKeys):
         self.diff.loading(pr)  # at once, a line moving till the diff's in
         self._before_diff = self.app.focused  # the list, or the PR's pane
         self._left = "diff"
-        self.query_one("#prs-pane").display = False
+        self.query_one("#left").display = False
         self.diff.display, self.session.display = True, False  # zoomed
         self.diff.add_class("-wide")
         self.diff.view.focus()
@@ -663,7 +712,7 @@ class RepoView(PRKeys):
         self.diff.display = False
         self.diff.remove_class("-wide")
         self.session.display = True
-        self.query_one("#prs-pane").display = True
+        self.query_one("#left").display = True
         back, self._before_diff = self._before_diff, None
         if back is not None and back.is_attached and self.session in back.ancestors:
             back.focus()
@@ -725,8 +774,8 @@ class RepoView(PRKeys):
 
     @property
     def _left_pane(self) -> Widget:
-        """What's on the left: the list, or the diff in its place."""
-        return self.diff if self.diff_shown else self.query_one("#prs-pane")
+        """What's on the left: the list and the repo chat, or the diff in their place."""
+        return self.diff if self.diff_shown else self.query_one("#left")
 
     @property
     def zoomed(self) -> bool:

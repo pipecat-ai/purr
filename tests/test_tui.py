@@ -21,6 +21,7 @@ from purr.tui.screens import MainScreen
 from purr.tui.views import PurrView
 from tests.fakes import (
     FakeAgent,
+    FakeChatAgent,
     FakeGitHub,
     FakeLead,
     FakePicker,
@@ -44,6 +45,7 @@ def make_app(tmp_path, cwd=None, **settings) -> tuple[PurrApp, FakeGitHub]:
         lead=FakeLead(),
         suggester=FakeSuggester(),
         picker=FakePicker(),
+        chat=FakeChatAgent(),
         handle_sigint=False,
     )
     return PurrApp(purr, cwd=cwd, splash=0), github
@@ -78,7 +80,7 @@ def in_repo(app: PurrApp, repo: str | None = None) -> bool:
 
 
 def pr_ids(app: PurrApp) -> list[str]:
-    options = app.main.repo.query_one(OptionList)
+    options = app.main.repo.query_one("#prs", OptionList)
     ids = [options.get_option_at_index(i).id for i in range(options.option_count)]
     return [i for i in ids if i and not i.startswith(HEADING)]  # the PRs, not the groups
 
@@ -230,7 +232,7 @@ def option_texts_of(screen) -> list[str]:
     from rich.console import Console
 
     console = Console(width=200, color_system=None)
-    items = screen.query_one(OptionList)
+    items = screen.query(OptionList).first()  # the PR list, not the PR pane's suggestions
     lines = []
     for option in items.options:
         with console.capture() as capture:
@@ -314,7 +316,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         # r reviews the selected PR and assigns you (it came from the pool). The list
         # stays, to start the next one; z zooms in to follow it.
         await pilot.press("r")
-        assert app.main.repo.query_one("#prs-pane").display and focused(app) == "prs"
+        assert app.main.repo.query_one("#left").display and focused(app) == "prs"
         await until(pilot, lambda: "Approve" in decision(app) or "request changes" in decision(app))
         assert agent.runs[0]["pr"].number in (1, 2)
         reviewed = agent.runs[0]["pr"]
@@ -363,15 +365,15 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: agent.answers == [True])
         agent.ask = None
         # Still in the list, where esc goes home rather than stopping the agent.
-        assert app.main.repo.query_one("#prs-pane").display and focused(app) == "prs"
+        assert app.main.repo.query_one("#left").display and focused(app) == "prs"
         assert "Home" in footer(app) and "Stop" not in footer(app)
 
-        # tab opens the PR's pane to read it; enter there (or right away on the list)
+        # shift+tab opens the PR's pane to read it; enter there (or right away on the list)
         # goes to its prompt, and a follow-up continues the session. esc goes back
         # a step at a time.
         await until(pilot, lambda: reviewed not in app.purr.runner.get_worker("reviews").running)
         session = app.main.repo.session
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         assert focused(app) == "transcript" and session.has_focus_within
         await pilot.press("enter")
         assert focused(app) == "prompt"
@@ -479,25 +481,25 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         assert {"Mark", "Search"} <= footer(app) and not footer(app) & {"Back", "Settings", "Quit"}
         await pilot.press("t")  # the pane's keys work from the list too, and back
         assert app.full_thinking
-        await pilot.press("tab", "t", "tab")
+        await pilot.press("tab", "t", "shift+tab")
         assert not app.full_thinking and focused(app) == "transcript"
         # z zooms the PR's pane, and back: the focus stays where it was, here or the list.
         await pilot.press("z")
-        assert not app.main.repo.query_one("#prs-pane").display
+        assert not app.main.repo.query_one("#left").display
         await pilot.press("z")
-        assert app.main.repo.query_one("#prs-pane").display and focused(app) == "transcript"
+        assert app.main.repo.query_one("#left").display and focused(app) == "transcript"
         await pilot.press("tab", "z")
         assert focused(app) == "transcript"
         await pilot.press("z")
         assert focused(app) == "prs"
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         await pilot.press("escape")
         await until(pilot, lambda: home(app))
         await pilot.press("enter")
         await until(pilot, lambda: in_repo(app))
         assert focused(app) == "prs" and prompt.text == lines
         # ...and in the list, the list's.
-        await until(pilot, lambda: {"Home", "PR", "Search", "Mark"} <= footer(app))
+        await until(pilot, lambda: {"Home", "PR", "Chat", "Search", "Mark"} <= footer(app))
         assert {"Claude Code", "Thinking"} <= footer(app) and not footer(app) & {"Ask", "Quit"}
 
         # The / suggestions close first.
@@ -599,7 +601,7 @@ async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
 
 def option_texts(app: PurrApp) -> list[str]:
     """The PR list as drawn, one line per option."""
-    options = app.main.repo.query_one(OptionList)
+    options = app.main.repo.query_one("#prs", OptionList)
     return [strip.text for strip in options.render_lines(options.region.reset_offset)]
 
 
@@ -704,7 +706,7 @@ async def test_every_page_says_its_keys(tmp_path):
         list_keys = await keys("The PR list", "The repo", "Everywhere")
         assert "Mark" in list_keys and "Thinking" in list_keys  # hidden from its footer
 
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         pane_keys = await keys("The PR", "The repo", "Everywhere")
         assert "Page down" in pane_keys and "Ask" in pane_keys
 
@@ -786,7 +788,7 @@ async def test_o_opens_the_pr_on_github(tmp_path, opened):
         await pilot.press("enter")
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         await pilot.press("o")  # in the list, the PR's
-        await pilot.press("tab", "o")  # and in its pane, where the focus stays
+        await pilot.press("shift+tab", "o")  # and in its pane, where the focus stays
         assert opened[1:] == ["https://github.com/pipecat-ai/pipecat/pull/7"] * 2
         assert focused(app) == "transcript" and "GitHub" in footer(app)
 
@@ -842,15 +844,15 @@ async def test_folding_a_group(tmp_path):
         assert pr_ids(app) == ["pipecat-ai/pipecat#3"] and on(heading)
         await pilot.press("tab")
         assert len(pr_ids(app)) == 3 and on(heading)
-        # shift+tab is still the PR's pane.
+        # shift+tab still switches to the PR's pane, and tab back.
         await pilot.press("shift+tab")
         assert repo.session.has_focus_within
-        await pilot.press("shift+tab")
+        await pilot.press("tab")
         assert on(heading)
         # enter folds or opens it too.
         await pilot.press("enter")
         assert pr_ids(app) == ["pipecat-ai/pipecat#3"]
-        # On a PR, tab is still the PR's pane; n and p go from PR to PR, over headings.
+        # On a PR, tab goes to the PR's pane; n and p go from PR to PR, over headings.
         await pilot.press("up")
         assert on("pipecat-ai/pipecat#3")
         await until(pilot, lambda: "Fold/open" not in footer(app) and "PR" in footer(app))
@@ -865,7 +867,7 @@ async def test_folding_a_group(tmp_path):
         await pilot.press("p")
         assert on("pipecat-ai/pipecat#2")
         # Searching shows every match, folded or not.
-        await pilot.press("p", "p", "tab", "slash", "2")
+        await pilot.press("p", "p", "shift+tab", "slash", "2")
         await until(pilot, lambda: pr_ids(app) == ["pipecat-ai/pipecat#2"])
 
 
@@ -896,6 +898,58 @@ async def test_a_click_on_a_pr_stays_in_the_list(tmp_path):
         assert pr_ids(app) == []
 
 
+def chat_said(app: PurrApp) -> str:
+    log = app.main.repo.chat.query_one("#chat-transcript")
+    return "\n".join(strip.text for strip in log.lines)
+
+
+async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
+    app, github = make_app(tmp_path)
+    titles = ["Fix Daily reconnect", "Docs", "Daily dial-out", "Deepgram STT"]
+    github.open["pipecat-ai/pipecat"] = [remote(n, title=t) for n, t in enumerate(titles, 1)]
+    chat = app.purr._chat
+    chat.calls = [("show_prs", {"numbers": [1, 3]})]
+    chat.answer = "Two PRs change the Daily transport."
+    async with app.run_test(size=(140, 40)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await open_repo(pilot, app)
+        await until(pilot, lambda: len(pr_ids(app)) == 4)
+        repo = app.main.repo
+        # The chat's box is the same size, empty or not, whatever the footer's lines.
+        box = repo.chat.outer_size.height
+        assert box == 12 and repo.chat.query_one("#chat-transcript").display
+        # g: to the chat's prompt, from the list (or the PR's pane).
+        await pilot.press("g")
+        assert focused(app) == "chat-prompt"
+        await pilot.press(*"which PRs are about daily?", "enter")
+        # What you asked shows at once; the answer, and the list has what it found.
+        await until(pilot, lambda: "> which PRs are about daily?" in chat_said(app))
+        await until(pilot, lambda: pr_ids(app) == ["pipecat-ai/pipecat#3", "pipecat-ai/pipecat#1"])
+        await until(pilot, lambda: "Two PRs change the Daily transport." in chat_said(app))
+        assert "2 found by the chat" in str(repo.query_one("#prs-pane").border_title)
+        assert chat.runs[0]["prompt"] == "which PRs are about daily?"
+        assert repo.chat.outer_size.height == box
+        # esc goes back to the list; there, esc shows every PR again, and then goes home.
+        await until(pilot, lambda: not repo.chat.working)
+        await pilot.press("escape")
+        assert focused(app) == "prs"
+        await until(pilot, lambda: "Show all" in key_help(app))
+        await pilot.press("escape")
+        assert len(pr_ids(app)) == 4 and repo.query_one("#prs-pane").border_title == "PRs"
+        # Asked to act on them, it marks them too: r reviews them all.
+        chat.calls = [("show_prs", {"numbers": [1, 3], "mark": True})]
+        await pilot.press("g", *"review them", "enter")
+        await until(pilot, lambda: len(pr_ids(app)) == 2)
+        assert repo._marked == {"pipecat-ai/pipecat#1", "pipecat-ai/pipecat#3"}
+        assert chat.runs[1]["resume"]  # the same conversation
+        # /clear starts over: the conversation goes.
+        await until(pilot, lambda: not repo.chat.working)
+        await pilot.press("slash", *"clear", "enter")
+        await until(pilot, lambda: chat_said(app) == "")
+        assert repo.chat.outer_size.height == box
+
+
 async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):
     # Textual's console, which RichLog measures what it writes against, is as wide as
     # the terminal: headless, COLUMNS (80 unless said).
@@ -917,7 +971,7 @@ async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):
         narrow = widest()
         assert narrow <= log.size.width
         # Zoomed, the description fills the width; and back, it fits the pane again.
-        await pilot.press("tab", "z")
+        await pilot.press("shift+tab", "z")
         await until(pilot, lambda: widest() > narrow + 40)
         await pilot.press("z")
         await until(pilot, lambda: widest() <= log.size.width)
@@ -990,7 +1044,7 @@ async def test_moving_around_and_searching(tmp_path):
         await pilot.press("n")
         await until(pilot, lambda: shown() == 2)
         # ...and from the PR's pane too, which keeps the focus.
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         assert focused(app) == "transcript"
         await pilot.press("n")
         await until(pilot, lambda: shown() == 1)
@@ -998,7 +1052,8 @@ async def test_moving_around_and_searching(tmp_path):
         await until(pilot, lambda: shown() == 3)
         assert focused(app) == "transcript"
 
-        # tab switches panes, from the prompt too; shift+tab the same.
+        # tab (or shift+tab) switches between the list and the PR's pane, from a prompt
+        # too. g goes to the repo chat, and tab from there to the PR's pane.
         await pilot.press("tab")
         assert focused(app) == "prs"
         await pilot.press("tab")
@@ -1007,6 +1062,8 @@ async def test_moving_around_and_searching(tmp_path):
         assert focused(app) == "prompt"
         await pilot.press("shift+tab")
         assert focused(app) == "prs"
+        await pilot.press("g")
+        assert focused(app) == "chat-prompt"
         await pilot.press("tab")
         assert focused(app) == "transcript" and shown() == 3
 
@@ -1567,7 +1624,7 @@ async def test_a_review_at_work_keeps_moving(tmp_path):
         agent.gate = asyncio.Event()
         await pilot.press("r")
         await until(pilot, lambda: working.display)
-        assert app.main.repo.query_one("#prs-pane").display  # the list stays
+        assert app.main.repo.query_one("#left").display  # the list stays
         assert re.search(r"… \(\d+s · esc to stop\)$", str(working.render()))
         await until(pilot, lambda: mark() in FRAMES)
         first = mark()
@@ -1628,7 +1685,7 @@ async def test_esc_stops_the_agent_from_its_pane_and_r_asks_before_starting_over
         await until(pilot, lambda: "Home" in footer(app) and "Stop" not in footer(app))
         # ...in the PR's pane, it stops it, and the first review is back, with what it
         # proposed.
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         await until(pilot, lambda: "Stop" in footer(app))
         assert "esc to stop" in str(working.render())
         await pilot.press("escape")
@@ -1741,7 +1798,7 @@ async def test_a_poll_that_changes_little_redraws_only_what_changed(tmp_path):
         await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 3)
         repo = app.main.repo
-        options = repo.query_one(OptionList)
+        options = repo.query_one("#prs", OptionList)
         await pilot.press("down")
         cursor, before = options.highlighted, list(options.options)
 
@@ -1790,7 +1847,7 @@ async def test_the_prs_pane_catches_up_with_a_cursor_moving_fast(tmp_path):
         # Keys in a row (a key held down): it shows fewer PRs than the cursor passes, and
         # ends where it stops.
         for _ in range(5):
-            repo.query_one(OptionList).action_cursor_down()
+            repo.query_one("#prs", OptionList).action_cursor_down()
             await asyncio.sleep(0.01)
         await until(pilot, here)
         assert len(shown) < 6 and shown[-1] == repo.selected_pr().number
@@ -2491,7 +2548,7 @@ async def test_esc_zooms_out_first_and_closes_the_diff(tmp_path):
         assert not repo.diff_shown and not repo.zoomed and repo.session.display
         assert focused(app) == "prs"
         # From the PR's pane, back to it.
-        await pilot.press("tab")
+        await pilot.press("shift+tab")
         assert focused(app) == "transcript"
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown and focused(app) == "diff")
@@ -2747,7 +2804,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         repo = app.main.repo
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown and focused(app) == "diff")
-        assert not repo.query_one("#prs-pane").display and not repo.session.display
+        assert not repo.query_one("#left").display and not repo.session.display
         await pilot.press("z")
         assert repo.session.display and focused(app) == "diff"
         view = repo.query_one(DiffView)

@@ -102,8 +102,8 @@ def test_replies_say_who_and_where():
 def test_prs_asking_for_your_review_have_their_own_group():
     from dataclasses import replace
 
+    from purr.groups import OTHERS, REQUESTED, group
     from purr.models import PR, PRState
-    from purr.tui.lists import OTHERS, REQUESTED, group
 
     pr = PR("a/b", 1, "Fix", "someone", "u", "abc", "t", requested_from_me=True)
     assert group(pr) == REQUESTED
@@ -342,8 +342,8 @@ def test_the_merge_box_waits_while_github_works_out_if_it_can_be_merged():
 def test_open_prs_you_gave_a_verdict_on_wait_to_merge_or_on_their_author():
     from dataclasses import replace
 
+    from purr.groups import TO_MERGE, WAITING, group
     from purr.models import PR, GHState, PRState, Verdict
-    from purr.tui.lists import TO_MERGE, WAITING, group
 
     pr = PR("a/b", 1, "Fix", "someone", "u", "abc", "t", state=PRState.DONE)
     approved = replace(pr, verdict=Verdict(ActionKind.APPROVE, "abc"))
@@ -363,8 +363,8 @@ def test_your_own_prs_wait_for_a_review_then_to_merge():
     """No verdict of yours: done, it waits on its reviewers till one approves it as it is."""
     from dataclasses import replace
 
+    from purr.groups import TO_MERGE, WAITING, group, waiting_on
     from purr.models import PR, PRState, Verdict
-    from purr.tui.lists import TO_MERGE, WAITING, group, waiting_on
     from purr.tui.session import _verdict_due
 
     pr = PR("a/b", 1, "Fix", "me", "u", "abc", "t", state=PRState.DONE, authored=True)
@@ -382,7 +382,7 @@ def test_your_own_prs_wait_for_a_review_then_to_merge():
 
 
 def test_review_requests_come_before_up_next():
-    from purr.tui.lists import GROUPS, REQUESTED, UP_NEXT
+    from purr.groups import GROUPS, REQUESTED, UP_NEXT
 
     # Someone asked you (a teammate, mostly, whose PRs come first): before Purr's picks.
     keys = [key for key, *_ in GROUPS]

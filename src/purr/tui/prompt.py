@@ -29,6 +29,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList
 from textual.widgets.option_list import Option
 
+from purr.chat import CHAT_NUMBER
 from purr.models import PRRef
 from purr.tui.editing import EmacsArea
 from purr.tui.switcher import short_name
@@ -64,14 +65,15 @@ class PromptArea(EmacsArea):
         Binding("down,ctrl+n", "newer", "Newer", show=False),
     ]
 
-    def __init__(self, **kwargs):
+    def __init__(self, *, placeholder: str = PLACEHOLDER, **kwargs):
         super().__init__(
             soft_wrap=True,
             tab_behavior="focus",
             show_line_numbers=False,
-            placeholder=PLACEHOLDER,
+            placeholder=placeholder,
             **kwargs,
         )
+        self._resting = placeholder  # what it says while empty, with no suggestion
         # What you might ask next, shown (as the placeholder) while it's empty. Not
         # TextArea's own `suggestion`, which it draws after the cursor and → inserts:
         # with both, taking it left a second copy there.
@@ -115,7 +117,7 @@ class PromptArea(EmacsArea):
     def suggest(self, text: str) -> None:
         """What you might ask next, dim while the prompt's empty; "" for none."""
         self.suggested = text
-        self.placeholder = f"{text}   (tab)" if text else PLACEHOLDER
+        self.placeholder = f"{text}   (tab)" if text else self._resting
 
     def _take_suggestion(self) -> bool:
         """Tab (or →) on the empty prompt takes the suggestion, as in Claude Code."""
@@ -167,6 +169,13 @@ class PromptArea(EmacsArea):
         self.set_text(self._history[position] if position < len(self._history) else self._draft)
 
 
+def _asked_in(ref: PRRef) -> str:
+    """Where you asked it: a PR (``pipecat#123``), or a repo's chat (``pipecat chat``)."""
+    if ref.number == CHAT_NUMBER:
+        return f"{ref.repo.split('/')[-1]} chat"
+    return short_name(ref)
+
+
 def _one_line(text: str) -> str:
     return " ⏎ ".join(line for line in text.splitlines() if line.strip())
 
@@ -207,7 +216,7 @@ class HistorySearchScreen(ModalScreen[str | None]):
     def _show(self, query: str) -> None:
         words = query.lower().split()
         options = [
-            Option(Text.assemble((f"{short_name(ref):<18}", "dim"), _one_line(text)), id=str(i))
+            Option(Text.assemble((f"{_asked_in(ref):<18}", "dim"), _one_line(text)), id=str(i))
             for i, (ref, text) in enumerate(self._prompts)
             if all(word in text.lower() for word in words)
         ]

@@ -22,6 +22,9 @@ from purr.messages import (
     REVIEW_WORKER,
     ActionPending,
     ActionResolved,
+    ChatMessage,
+    ChatProgress,
+    ChatShowPRs,
     ChooseReviewSkill,
     CommentsChanged,
     ListReviewSkills,
@@ -640,6 +643,15 @@ class PurrApp(App):
         update = session.show(session.pr) if new else session.refresh_status()
         self.run_worker(update, group="session-status")
 
+    def _chat_message(self, event: ChatMessage) -> None:
+        self.main.repo.chat.append(event.repo, event.message)
+
+    def _chat_progress(self, event: ChatProgress) -> None:
+        self.main.repo.chat.set_working(event.repo, event.working)
+
+    def _chat_found(self, event: ChatShowPRs) -> None:
+        self.main.repo.show_found(event.repo, event.numbers, mark=event.mark)
+
     # What each bus event does here. A new event: its handler, and a line here.
     _EVENT_HANDLERS = {
         SkillQuestion: _ask_review_skill,
@@ -658,6 +670,9 @@ class PurrApp(App):
         ActionPending: _action_changed,
         ActionResolved: _action_changed,
         CommentsChanged: _action_changed,
+        ChatMessage: _chat_message,
+        ChatProgress: _chat_progress,
+        ChatShowPRs: _chat_found,
     }
 
     def _schedule_reload(self) -> None:

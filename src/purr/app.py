@@ -7,6 +7,7 @@ from pipecat.workers.base_worker import BaseWorker
 from pipecat.workers.runner import WorkerRunner
 
 from purr.actions import GitHubWriter
+from purr.chat import ChatAgent, ClaudeChatAgent
 from purr.config import Config
 from purr.git import GitRepos
 from purr.github import GitHub
@@ -19,6 +20,7 @@ from purr.suggest import ClaudeSuggester, Suggester
 from purr.upnext import ClaudePicker, Picker
 from purr.workers import (
     ActivityWorker,
+    ChatWorker,
     GitHubWorker,
     GitWorker,
     LeadWorker,
@@ -48,6 +50,7 @@ class Purr:
             tests); by default, ``suggestion_model``'s, if there is one.
         picker: Chooses what's up next in each repo (a fake in tests); by default,
             the lead's model.
+        chat: Runs the repo chats (a fake in tests).
         handle_sigint: Let the runner stop on Ctrl+C. Turn off when a UI
             owns the terminal and handles keys itself.
     """
@@ -63,6 +66,7 @@ class Purr:
         lead: LeadAgent | None = None,
         suggester: Suggester | None = None,
         picker: Picker | None = None,
+        chat: ChatAgent | None = None,
         handle_sigint: bool = True,
     ):
         self._config = config
@@ -83,6 +87,7 @@ class Purr:
         model = config.suggestion_model
         self._suggester = suggester or (ClaudeSuggester(model=model) if model else None)
         self._picker = picker or ClaudePicker(model=config.lead_model)
+        self._chat = chat or ClaudeChatAgent(model=config.chat_model)
         self._handle_sigint = handle_sigint
         self._store: Store | None = None
         self._runner: WorkerRunner | None = None
@@ -182,5 +187,12 @@ class Purr:
                 picker=self._picker,
                 instructions=self._instructions,
                 count=self._config.up_next,
+            ),
+            ChatWorker(
+                store=store,
+                agent=self._chat,
+                repos=self._repos,
+                github=self._github,
+                root=self._config.data_dir / "chats",
             ),
         ]
