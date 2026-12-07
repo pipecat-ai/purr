@@ -499,7 +499,7 @@ async def test_reviewing_from_the_keyboard(tmp_path):
         await until(pilot, lambda: in_repo(app))
         assert focused(app) == "prs" and prompt.text == lines
         # ...and in the list, the list's.
-        await until(pilot, lambda: {"Home", "Chat", "Search", "Mark"} <= footer(app))
+        await until(pilot, lambda: {"Home", "PR", "Chat", "Search", "Mark"} <= footer(app))
         assert {"Claude Code", "Thinking"} <= footer(app) and not footer(app) & {"Ask", "Quit"}
 
         # The / suggestions close first.
@@ -838,13 +838,13 @@ async def test_folding_a_group(tmp_path):
         await until(pilot, lambda: on("pipecat-ai/pipecat#3"))
         await pilot.press("down")
         assert on(heading)
-        await until(pilot, lambda: "Fold/open" in footer(app) and "Chat" not in footer(app))
+        await until(pilot, lambda: "Fold/open" in footer(app) and "PR" not in footer(app))
         # tab folds it, the cursor staying on it; tab again opens it.
         await pilot.press("tab")
         assert pr_ids(app) == ["pipecat-ai/pipecat#3"] and on(heading)
         await pilot.press("tab")
         assert len(pr_ids(app)) == 3 and on(heading)
-        # shift+tab still goes round the panes, back to the PR's; tab round to the list.
+        # shift+tab still switches to the PR's pane, and tab back.
         await pilot.press("shift+tab")
         assert repo.session.has_focus_within
         await pilot.press("tab")
@@ -852,13 +852,10 @@ async def test_folding_a_group(tmp_path):
         # enter folds or opens it too.
         await pilot.press("enter")
         assert pr_ids(app) == ["pipecat-ai/pipecat#3"]
-        # On a PR, tab goes on to the repo chat, and the PR's pane; n and p go from PR to
-        # PR, over headings.
+        # On a PR, tab goes to the PR's pane; n and p go from PR to PR, over headings.
         await pilot.press("up")
         assert on("pipecat-ai/pipecat#3")
-        await until(pilot, lambda: "Fold/open" not in footer(app) and "Chat" in footer(app))
-        await pilot.press("tab")
-        assert repo.chat.query_one("#chat-prompt").has_focus
+        await until(pilot, lambda: "Fold/open" not in footer(app) and "PR" in footer(app))
         await pilot.press("tab")
         assert repo.session.has_focus_within
         await pilot.press("tab", "n")
@@ -919,6 +916,9 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 4)
         repo = app.main.repo
+        # The chat's box is the same size, empty or not.
+        box = repo.chat.size.height
+        assert box >= 8 and repo.chat.query_one("#chat-transcript").display
         # g: to the chat's prompt, from the list (or the PR's pane).
         await pilot.press("g")
         assert focused(app) == "chat-prompt"
@@ -929,6 +929,7 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await until(pilot, lambda: "Two PRs change the Daily transport." in chat_said(app))
         assert "2 found by the chat" in str(repo.query_one("#prs-pane").border_title)
         assert chat.runs[0]["prompt"] == "which PRs are about daily?"
+        assert repo.chat.size.height == box
         # esc goes back to the list; there, esc shows every PR again, and then goes home.
         await until(pilot, lambda: not repo.chat.working)
         await pilot.press("escape")
@@ -946,7 +947,7 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await until(pilot, lambda: not repo.chat.working)
         await pilot.press("slash", *"clear", "enter")
         await until(pilot, lambda: chat_said(app) == "")
-        assert not repo.chat.query_one("#chat-transcript").display
+        assert repo.chat.size.height == box
 
 
 async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):
@@ -1051,21 +1052,19 @@ async def test_moving_around_and_searching(tmp_path):
         await until(pilot, lambda: shown() == 3)
         assert focused(app) == "transcript"
 
-        # tab goes round the panes, from a prompt too: the list, the repo chat, the PR's;
-        # shift+tab the other way.
+        # tab (or shift+tab) switches between the list and the PR's pane, from a prompt
+        # too. g goes to the repo chat, and tab from there to the PR's pane.
         await pilot.press("tab")
         assert focused(app) == "prs"
-        await pilot.press("tab")
-        assert focused(app) == "chat-prompt"
         await pilot.press("tab")
         assert focused(app) == "transcript"
         await pilot.press("enter")
         assert focused(app) == "prompt"
         await pilot.press("shift+tab")
-        assert focused(app) == "chat-prompt"
-        await pilot.press("shift+tab")
         assert focused(app) == "prs"
-        await pilot.press("shift+tab")
+        await pilot.press("g")
+        assert focused(app) == "chat-prompt"
+        await pilot.press("tab")
         assert focused(app) == "transcript" and shown() == 3
 
         # / searches the list (title, author, number).

@@ -472,7 +472,7 @@ class RepoView(PRKeys):
         if action == "show_all":
             return bool(self._found.get(self.repo or "")) and not self.diff_shown
         if action == "chat":  # from the list or the PR's pane, not the diff
-            return not self.diff_shown
+            return not self.diff_shown and not isinstance(self.app.focused, PromptArea)
         if action == "search":  # while typing (the PR's prompt, the chat's), / is a slash
             return not isinstance(self.app.focused, PromptArea)
         if action == "skip":
@@ -520,28 +520,13 @@ class RepoView(PRKeys):
         elif event.option_list.id == "prs":
             self.action_toggle_group()
 
-    def action_switch_pane(self, step: int = 1) -> None:
-        """tab: from the list (or its search, or the diff) to the repo chat, to the PR's
-        pane, and round again; shift+tab the other way. Those not on the screen (zoomed,
-        or the diff in the list's place) are passed over."""
-        panes = self._panes()
-        here = next((i for i, pane in enumerate(panes) if pane.has_focus_within), 0)
-        if len(panes) > 1:
-            self._focus_pane(panes[(here + step) % len(panes)])
-
-    def _panes(self) -> list[Widget]:
-        """What tab goes round, in order: the panes on the screen."""
-        left = [self.diff] if self.diff_shown else [self.query_one("#prs-pane"), self.chat]
-        panes = left if self._left_pane.display else []
-        # The selected PR's, or the last one's (on a heading).
-        return panes + ([self.session] if self.session.display and self.session.pr else [])
-
-    def _focus_pane(self, pane: Widget) -> None:
-        if pane is self.session:
-            self.session.focus_transcript()
-        elif pane is self.chat:
-            self.chat.focus_prompt()
-        else:
+    def action_switch_pane(self) -> None:
+        """From the list (or its search, the repo chat, or the diff) to the PR's pane, and
+        back to the list (or the diff)."""
+        if not self.session.has_focus_within:
+            if self.session.pr:  # the selected PR, or the last one (on a heading)
+                self.session.focus_transcript()
+        elif self._left_pane.display:  # not while the PR's pane is zoomed
             self._focus_left()
 
     def action_chat(self) -> None:

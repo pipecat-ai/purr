@@ -106,7 +106,7 @@ class PRList(GroupedList):
     mark redraws several times a second (300 PRs: most of a CPU).
     """
 
-    # On a group's heading, tab folds or opens it; on a PR, tab goes on to the repo chat.
+    # On a group's heading, tab folds or opens it; on a PR, tab goes to the PR's pane.
     BINDINGS = [
         KEYS,
         *pane_keys(
@@ -114,7 +114,7 @@ class PRList(GroupedList):
             + ["shell", "open_claude"]
         ),
         Binding("tab", "repo('toggle_group')", "Fold/open"),  # first, where it applies
-        *pane_keys(["switch_pane", "switch_back"], switch_pane="Chat"),
+        *pane_keys(["switch_pane", "chat"], switch_pane="PR"),
     ]
 
     @property
@@ -139,11 +139,11 @@ class PRList(GroupedList):
             self.action_select()
 
     def check_action(self, action: str, parameters: tuple) -> bool:
-        """On a heading, tab folds or opens it (shift+tab goes round the panes still);
-        elsewhere tab goes on to the next pane, as everywhere."""
+        """On a heading, tab folds or opens it (shift+tab's the other pane still, through
+        the repo view's keys); elsewhere tab's the other pane, as everywhere."""
         if parameters == ("toggle_group",):
             return self._repo.on_heading()
-        if parameters == ("switch_pane(1)",):
+        if parameters == ("switch_pane",):
             return not self._repo.on_heading()
         if parameters == ("skip",):
             return self._repo.on_up_next()

@@ -40,8 +40,7 @@ class ChatState:
 
 
 class RepoChat(Vertical):
-    """The transcript (only once there's something in it), the working line and the
-    prompt, for the repo shown."""
+    """The transcript, the working line and the prompt, for the repo shown."""
 
     BINDINGS = [
         KEYS,
@@ -49,7 +48,7 @@ class RepoChat(Vertical):
         Binding("escape", "leave", "Back"),
         Binding("pageup", "page(-1)", "Page up", show=False, priority=True),
         Binding("pagedown", "page(1)", "Page down", show=False, priority=True),
-        *pane_keys(["switch_pane", "switch_back"], switch_pane="PR"),
+        *pane_keys(["switch_pane"], switch_pane="PR"),
     ]
 
     def __init__(self, **kwargs):
@@ -69,9 +68,7 @@ class RepoChat(Vertical):
 
     def on_mount(self) -> None:
         self.border_title = "Ask"
-        transcript = self.query_one(Transcript)
-        transcript.can_focus = False  # tab goes from the prompt to the PR's pane
-        transcript.display = False
+        self.query_one(Transcript).can_focus = False  # tab goes from the prompt to the PR's pane
 
     def _state(self, repo: str) -> ChatState:
         return self._states.setdefault(repo, ChatState())
@@ -106,7 +103,6 @@ class RepoChat(Vertical):
         self._wrote = False
         for entry in state.entries or []:
             self._write(entry)
-        transcript.display = self._wrote
         self._show_working(state)
 
     def append(self, repo: str, entry: dict) -> None:
@@ -125,7 +121,7 @@ class RepoChat(Vertical):
         if self._wrote:
             transcript.write(Text(""))
         transcript.write(renderable)
-        transcript.display = self._wrote = True
+        self._wrote = True
         transcript.scroll_end(animate=False)
 
     def set_working(self, repo: str, working: bool) -> None:

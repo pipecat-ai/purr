@@ -585,7 +585,7 @@ class PRSession(Vertical):
         # The repo's keys, for reading and deciding (they work from the list too).
         *pane_keys(
             ["review", "approve", "dismiss", "merge", "move(1)", "move(-1)", "diff", "thinking"]
-            + ["open_claude", "shell", "zoom", "switch_pane", "switch_back"],
+            + ["open_claude", "shell", "zoom", "switch_pane"],
             switch_pane="Switch",  # to the list, or the diff in its place
         ),
     ]

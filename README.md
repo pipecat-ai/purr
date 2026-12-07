@@ -138,7 +138,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | Key | Does |
 |---|---|
 | `enter` | Ask the agent |
-| `tab` | Go round the list, the repo chat and the PR (`shift+tab` the other way). On a group's heading, fold or open it. |
+| `tab` | Switch between the list and the PR. On a group's heading, fold or open it. |
 | `g` | Ask about the repo's PRs |
 | `n` / `p` | Next / previous PR |
 | `/` | Search |
