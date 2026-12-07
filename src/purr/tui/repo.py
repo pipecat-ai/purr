@@ -14,6 +14,7 @@ from textual.widget import Widget
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import Option
 
+from purr.groups import GROUPS, TO_MERGE, UP_NEXT, WAITING, listed_group, waiting_on
 from purr.messages import FetchDetails, GetDiff, SkipUpNext
 from purr.models import PR, GHState, PRState, UpNext
 from purr.tui.diffview import DiffPane
@@ -21,23 +22,17 @@ from purr.tui.keys import REPO_KEYS
 from purr.tui.lists import (
     DONE_SHOWN,
     GROUP_GAP,
-    GROUPS,
     HEADING,
     ICONS,
     STYLES,
-    TO_MERGE,
-    UP_NEXT,
-    WAITING,
     PRGroup,
     PRList,
     blank,
-    group,
     heading,
     matches,
     pr_columns,
     pr_row,
     separated,
-    waiting_on,
 )
 from purr.tui.merge_box import settling
 from purr.tui.pr_keys import PRKeys
@@ -214,10 +209,7 @@ class RepoView(PRKeys):
 
     def _group(self, pr: PR) -> str:
         """Its group in the list: up next, if it's in the pool and the lead picked it."""
-        listed = group(pr)
-        return (
-            UP_NEXT if listed == PRState.NOT_REVIEWED and str(pr.ref) in self._up_next else listed
-        )
+        return listed_group(pr, set(self._up_next))
 
     def _latest_done(self, done: list[PR]) -> tuple[list[PR], str]:
         """Done PRs, latest first: only the latest few, unless searching, and a note saying so."""
