@@ -916,9 +916,9 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 4)
         repo = app.main.repo
-        # The chat's box is the same size, empty or not.
-        box = repo.chat.size.height
-        assert box >= 8 and repo.chat.query_one("#chat-transcript").display
+        # The chat's box is the same size, empty or not, whatever the footer's lines.
+        box = repo.chat.outer_size.height
+        assert box == 12 and repo.chat.query_one("#chat-transcript").display
         # g: to the chat's prompt, from the list (or the PR's pane).
         await pilot.press("g")
         assert focused(app) == "chat-prompt"
@@ -929,7 +929,7 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await until(pilot, lambda: "Two PRs change the Daily transport." in chat_said(app))
         assert "2 found by the chat" in str(repo.query_one("#prs-pane").border_title)
         assert chat.runs[0]["prompt"] == "which PRs are about daily?"
-        assert repo.chat.size.height == box
+        assert repo.chat.outer_size.height == box
         # esc goes back to the list; there, esc shows every PR again, and then goes home.
         await until(pilot, lambda: not repo.chat.working)
         await pilot.press("escape")
@@ -947,7 +947,7 @@ async def test_the_repo_chat_finds_prs_and_the_list_shows_them(tmp_path):
         await until(pilot, lambda: not repo.chat.working)
         await pilot.press("slash", *"clear", "enter")
         await until(pilot, lambda: chat_said(app) == "")
-        assert repo.chat.size.height == box
+        assert repo.chat.outer_size.height == box
 
 
 async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):

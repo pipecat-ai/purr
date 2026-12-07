@@ -76,11 +76,11 @@
     height: 1fr;
 }
 
-/* The repo chat, under the list: the same size always, empty or not; what's been said
-   above its prompt. */
+/* The repo chat, under the list: the same size always, empty or not, in rows (a share of
+   the column would change with the footer's lines); what's been said above its prompt. */
 #repo-chat {
-    height: 35%;
-    min-height: 8;
+    height: 12;
+    max-height: 40%;  /* small terminals: the list's room first */
 }
 
 #chat-transcript {
