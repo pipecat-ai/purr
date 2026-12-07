@@ -869,6 +869,33 @@ async def test_folding_a_group(tmp_path):
         await until(pilot, lambda: pr_ids(app) == ["pipecat-ai/pipecat#2"])
 
 
+async def test_a_click_on_a_pr_stays_in_the_list(tmp_path):
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1), remote(2)]
+    async with app.run_test(size=(140, 30)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await open_repo(pilot, app)
+        await until(pilot, lambda: len(pr_ids(app)) == 2)
+        repo = app.main.repo
+        prs = repo.query_one("#prs")
+
+        async def click(option_id: str) -> None:
+            line = prs._index_to_line[prs.get_option_index(option_id)]
+            await pilot.click("#prs", offset=(10, line - prs.scroll_offset.y))
+
+        # A click on a PR puts the cursor on it, and you stay in the list.
+        await click("pipecat-ai/pipecat#1")
+        assert prs.highlighted_option.id == "pipecat-ai/pipecat#1"
+        assert prs.has_focus and not repo.session.query_one("#prompt").has_focus
+        # enter is what goes to its prompt.
+        await pilot.press("enter")
+        assert repo.session.query_one("#prompt").has_focus
+        # A click on a heading folds it, as enter does.
+        await click(f"{HEADING}{PRState.NOT_REVIEWED}")
+        assert pr_ids(app) == []
+
+
 async def test_zooming_rewraps_the_pr(tmp_path, monkeypatch):
     # Textual's console, which RichLog measures what it writes against, is as wide as
     # the terminal: headless, COLUMNS (80 unless said).
