@@ -10,7 +10,15 @@ from pathlib import Path
 from loguru import logger
 from pipecat.workers.base_worker import BaseWorker
 
-from purr.chat import ChatAgent, ChatCallbacks, chat_ref, details_text, file_matches, pr_lines
+from purr.chat import (
+    ChatAgent,
+    ChatCallbacks,
+    PRFilter,
+    chat_ref,
+    details_text,
+    file_matches,
+    pr_lines,
+)
 from purr.git import GitRepos
 from purr.github import GitHub
 from purr.jobs import Done, handles
@@ -234,9 +242,9 @@ class ChatWorker(BaseWorker):
     async def _open_prs(self, repo: str) -> list[PR]:
         return [pr for pr in await self._store.list_prs(repo=repo) if pr.gh_state == GHState.OPEN]
 
-    async def _list_prs(self, repo: str) -> str:
+    async def _list_prs(self, repo: str, wanted: PRFilter) -> str:
         up_next = {str(pick.pr) for pick in await self._store.up_next(repo)}
-        return pr_lines(await self._open_prs(repo), up_next, date.today())
+        return pr_lines(await self._open_prs(repo), up_next, date.today(), wanted)
 
     async def _find_prs(self, repo: str, pattern: str) -> str:
         prs = await self._open_prs(repo)

@@ -9,6 +9,7 @@ you press ``r``.
 
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -26,7 +27,7 @@ from claude_agent_sdk import (
 )
 
 from purr.claude import log_stderr
-from purr.groups import label, listed_group
+from purr.groups import GROUPS, label, listed_group
 from purr.models import PR, GHState, PRDetails, PRRef
 from purr.review.agent import AgentResult, AgentRun, history_entries, session_extras
 from purr.review.tools import PURR_SERVER, PURR_TOOL_PREFIX
@@ -42,6 +43,7 @@ SHOW_PRS = "show_prs"
 CHAT_TOOLS = [
     PURR_TOOL_PREFIX + name for name in (LIST_PRS, FIND_PRS_BY_FILE, PR_DETAILS, SHOW_PRS)
 ]
+LIST_SHOWN = 100  # PRs list_prs names at most: a big repo's every PR is too long to read
 MOST_DETAILS = 20  # PRs pr_details reads at once (GitHub's batch)
 FILES_SHOWN = 5  # matching files find_prs_by_file names per PR
 DESCRIPTION_SHOWN = 2000  # characters of a PR's description pr_details gives
@@ -52,7 +54,8 @@ chat is about the open PRs of {repo}: you answer questions about them, and find 
 the user asks for. You only read: you can't review, post or change anything, and you
 have no tools but Purr's:
 
-- list_prs: every open PR, with its group in Purr's list.
+- list_prs: the open PRs, with their group in Purr's list; those by an author, in a
+  group or with a title matching, if you say.
 - find_prs_by_file: the PRs that change files whose paths match a pattern.
 - pr_details: a few PRs' descriptions, labels, CI state and files.
 - show_prs: shows PRs in Purr's list in place of the rest.
@@ -77,13 +80,33 @@ How to answer:
   call show_prs with mark set: Purr marks them, and r in the list reviews them all,
   asking first about any reviewed already. Say so in a line. You can't start reviews
   yourself.
+- A repo can have hundreds of open PRs, and list_prs gives the newest 100 at most: use
+  its author, group and title filters rather than reading through every PR.
 - Titles say a lot, but not everything: use find_prs_by_file when the question is about
   a part of the code, and pr_details when you need what a PR is about. Say when you're
   not sure a PR belongs.
 - Refer to PRs by number (#123).
 """
 
-_NO_ARGS = {"type": "object", "properties": {}}
+_FILTERS = {
+    "type": "object",
+    "properties": {
+        "author": {
+            "type": "string",
+            "description": "Only PRs whose author's GitHub login has this in it, any case.",
+        },
+        "group": {
+            "type": "string",
+            "enum": [name for _, _, name, _ in GROUPS],
+            "description": "Only PRs in this group of Purr's list.",
+        },
+        "title": {
+            "type": "string",
+            "description": "Only PRs whose title matches this regular expression (case "
+            "doesn't matter), e.g. 'daily|dial-?out'.",
+        },
+    },
+}
 _NUMBERS = {
     "type": "array",
     "items": {"type": "integer"},
@@ -91,9 +114,11 @@ _NUMBERS = {
 }
 TOOL_DEFINITIONS: dict[str, tuple[str, dict]] = {
     LIST_PRS: (
-        "Every open PR in the repo, newest first, a line each: its number, its group in "
-        "Purr's list, title, author, who's assigned, and when it was opened and last updated.",
-        _NO_ARGS,
+        "The repo's open PRs, newest first, a line each: its number, its group in Purr's "
+        "list, title, author, who's assigned, and when it was opened and last updated. "
+        f"The filters, all optional, narrow it down; at most {LIST_SHOWN} are listed, with "
+        "how many matched and how many are in each group.",
+        _FILTERS,
     ),
     FIND_PRS_BY_FILE: (
         "The open PRs that change files whose paths match a regular expression (case "
@@ -142,15 +167,64 @@ def chat_ref(repo: str) -> PRRef:
 # -- What the tools say -----------------------------------------------------------------
 
 
-def pr_lines(prs: Iterable[PR], up_next: set[str], today: date) -> str:
-    """The repo's open PRs, as list_prs says them: a line each, newest first."""
-    listed = sorted((pr for pr in prs if pr.gh_state == GHState.OPEN), key=lambda pr: -pr.number)
-    head = f"Today is {today.isoformat()}. {len(listed)} open PRs, newest first:"
-    return "\n".join([head, *(_pr_line(pr, up_next) for pr in listed)])
+@dataclass(frozen=True)
+class PRFilter:
+    """Which PRs list_prs is asked for (see its filters); every one, if none."""
+
+    author: str = ""
+    group: str = ""
+    title: str = ""
+
+    @classmethod
+    def of(cls, args: dict) -> "PRFilter":
+        return cls(**{name: str(args.get(name) or "") for name in ("author", "group", "title")})
+
+    def __str__(self) -> str:
+        said = [f"by an author matching {self.author!r}"] if self.author else []
+        said += [f"in {self.group.upper()}"] if self.group else []
+        said += [f"with a title matching {self.title!r}"] if self.title else []
+        return ", ".join(said)
 
 
-def _pr_line(pr: PR, up_next: set[str]) -> str:
-    parts = [f"#{pr.number}", label(listed_group(pr, up_next)), pr.title, f"by {pr.author}"]
+def pr_lines(
+    prs: Iterable[PR], up_next: set[str], today: date, wanted: PRFilter = PRFilter()
+) -> str:
+    """The repo's open PRs that are ``wanted``, as list_prs says them: how many, in which
+    groups, then a line each, newest first, the first LIST_SHOWN."""
+    try:
+        title = re.compile(wanted.title, re.IGNORECASE)
+    except re.error as e:
+        return f"Not a regular expression: {e}."
+    open_prs = sorted((pr for pr in prs if pr.gh_state == GHState.OPEN), key=lambda pr: -pr.number)
+    groups = {pr.number: label(listed_group(pr, up_next)) for pr in open_prs}
+    listed = [
+        pr
+        for pr in open_prs
+        if wanted.author.lower() in pr.author.lower()
+        and wanted.group.upper() in ("", groups[pr.number])
+        and title.search(pr.title)
+    ]
+    head = f"Today is {today.isoformat()}. {_how_many(len(listed), len(open_prs), wanted)}"
+    lines = [_pr_line(pr, groups[pr.number]) for pr in listed[:LIST_SHOWN]]
+    more = len(listed) - LIST_SHOWN
+    tail = [f"…and {more} older ones: narrow it down to see them."] if more > 0 else []
+    return "\n".join([head, _by_group(listed, groups), *lines, *tail])
+
+
+def _how_many(matched: int, open_prs: int, wanted: PRFilter) -> str:
+    if not str(wanted):
+        return f"{open_prs} open PRs, newest first:"
+    return f"{matched} of {open_prs} open PRs are {wanted}, newest first:"
+
+
+def _by_group(listed: list[PR], groups: dict[int, str]) -> str:
+    counts = Counter(groups[pr.number] for pr in listed)
+    named = [f"{name} {counts[name]}" for _, _, name, _ in GROUPS if counts[name]]
+    return f"By group: {', '.join(named) or 'none'}."
+
+
+def _pr_line(pr: PR, group: str) -> str:
+    parts = [f"#{pr.number}", group, pr.title, f"by {pr.author}"]
     parts += _yours(pr)
     if pr.created_at:
         parts.append(f"opened {pr.created_at[:10]}")
@@ -217,14 +291,14 @@ class ChatCallbacks:
 
     Parameters:
         on_message: Each transcript entry (see purr.review.agent.transcript_entries).
-        list_prs: list_prs's answer.
+        list_prs: list_prs's answer, for the PRs asked for.
         find_prs: find_prs_by_file's answer, for a pattern.
         pr_details: pr_details's answer, for some PR numbers.
         show_prs: Show these PRs in the list (marked, if asked); what to tell the agent.
     """
 
     on_message: Callable[[dict], Awaitable[None]]
-    list_prs: Callable[[], Awaitable[str]]
+    list_prs: Callable[[PRFilter], Awaitable[str]]
     find_prs: Callable[[str], Awaitable[str]]
     pr_details: Callable[[list[int]], Awaitable[str]]
     show_prs: Callable[[list[int], bool], Awaitable[str]]
@@ -268,7 +342,7 @@ def _chat_server(callbacks: ChatCallbacks) -> McpSdkServerConfig:
 
     @tool(LIST_PRS, *TOOL_DEFINITIONS[LIST_PRS])
     async def list_prs(args: dict) -> dict:
-        return _ok(await callbacks.list_prs())
+        return _ok(await callbacks.list_prs(PRFilter.of(args)))
 
     @tool(FIND_PRS_BY_FILE, *TOOL_DEFINITIONS[FIND_PRS_BY_FILE])
     async def find_prs_by_file(args: dict) -> dict:

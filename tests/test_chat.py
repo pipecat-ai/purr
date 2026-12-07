@@ -7,7 +7,15 @@ from datetime import date
 import pytest
 from pipecat.workers.runner import WorkerRunner
 
-from purr.chat import CHAT_NUMBER, chat_ref, details_text, file_matches, pr_lines
+from purr.chat import (
+    CHAT_NUMBER,
+    LIST_SHOWN,
+    PRFilter,
+    chat_ref,
+    details_text,
+    file_matches,
+    pr_lines,
+)
 from purr.messages import (
     AskRepo,
     ChatMessage,
@@ -49,15 +57,44 @@ def test_list_prs_says_each_open_prs_group_newest_first():
     said = pr_lines(prs, up_next={f"{REPO}#2"}, today=date(2026, 12, 7))
     lines = said.splitlines()
     assert lines[0] == "Today is 2026-12-07. 5 open PRs, newest first:"
-    assert lines[1].startswith("#6 | WAITING | Mine | by alice | the user's own")
-    assert lines[2] == (
+    assert lines[1] == (
+        "By group: NEEDS YOU 1, TO MERGE 1, REVIEW REQUESTED 1, UP NEXT 1, WAITING 1."
+    )
+    assert lines[2].startswith("#6 | WAITING | Mine | by alice | the user's own")
+    assert lines[3] == (
         "#4 | REVIEW REQUESTED | Asks you | by alice | assigned to bob | asks for the "
         "user's review | opened 2026-11-02 | updated 2026-12-01"
     )
-    assert lines[3].startswith("#3 | TO MERGE | Approved")
-    assert lines[4].startswith("#2 | UP NEXT | Up next")
-    assert lines[5].startswith("#1 | NEEDS YOU | Daily reconnect | by alice | assigned to the user")
+    assert lines[4].startswith("#3 | TO MERGE | Approved")
+    assert lines[5].startswith("#2 | UP NEXT | Up next")
+    assert lines[6].startswith("#1 | NEEDS YOU | Daily reconnect | by alice | assigned to the user")
     assert "#5" not in said  # merged: not open
+
+
+def test_list_prs_narrows_it_down_and_says_how_many_it_left_out():
+    """A big repo's every PR is too long for the agent to read (Claude Code puts it in a
+    file, which the chat can't open): it filters, and lists LIST_SHOWN at most."""
+    prs = [pr(n, f"Daily fix {n}" if n % 2 else f"Docs {n}") for n in range(1, 251)]
+    prs += [replace(pr(300, "Daily reconnect"), author="OmChau-dev")]
+    today = date(2026, 12, 7)
+    said = pr_lines(prs, set(), today).splitlines()
+    assert said[:2] == [
+        "Today is 2026-12-07. 251 open PRs, newest first:",
+        "By group: NOT REVIEWED 251.",
+    ]
+    assert len(said) == 2 + LIST_SHOWN + 1 and said[2].startswith("#300 ")
+    assert said[-1] == "…and 151 older ones: narrow it down to see them."
+    # By author (any case, part of the login), in a group, with a title matching.
+    by = pr_lines(prs, set(), today, PRFilter(author="omchau")).splitlines()
+    assert by[0].endswith("1 of 251 open PRs are by an author matching 'omchau', newest first:")
+    assert len(by) == 3 and by[2].startswith("#300 | NOT REVIEWED | Daily reconnect | by OmChau")
+    wanted = PRFilter(group="not reviewed", title="^daily")
+    daily = pr_lines(prs, set(), today, wanted).splitlines()
+    assert "126 of 251 open PRs are in NOT REVIEWED, with a title matching '^daily'" in daily[0]
+    assert pr_lines(prs, set(), today, PRFilter(group="NEEDS YOU")).splitlines()[1:] == [
+        "By group: none."
+    ]
+    assert pr_lines(prs, set(), today, PRFilter(title="(")).startswith("Not a regular expression")
 
 
 def test_find_prs_by_file_says_what_matches():
@@ -217,7 +254,7 @@ async def test_its_tools_read_the_repos_prs_and_show_them(make):
     s.repos.stats = {PRRef(REPO, 1): [FileChange("src/pipecat/transports/daily/t.py", 3, 1)]}
     s.github.details[PRRef(REPO, 1)] = PRDetails(body="Reconnects.", base="main")
     s.agent.calls = [
-        ("list_prs", {}),
+        ("list_prs", {"author": "ALICE", "title": "daily"}),
         ("find_prs_by_file", {"pattern": "daily"}),
         ("pr_details", {"numbers": [1, 99]}),
         ("show_prs", {"numbers": [1, 99], "mark": True}),
@@ -226,7 +263,8 @@ async def test_its_tools_read_the_repos_prs_and_show_them(make):
     await s.ask("Which PRs are about Daily?")
     await eventually(lambda: len(s.agent.said) == 5)
     listed, found, details, shown, all_again = s.agent.said
-    assert "3 open PRs" in listed and "#1 | NOT REVIEWED | Daily reconnect" in listed
+    assert "1 of 3 open PRs are by an author matching 'ALICE'" in listed
+    assert "#1 | NOT REVIEWED | Daily reconnect" in listed
     assert found.splitlines()[1] == "#1 Daily reconnect: src/pipecat/transports/daily/t.py"
     assert details.startswith("#1 Daily reconnect (by alice)") and "Reconnects." in details
     assert shown == "The list shows 1 PRs, marked. Not open, left out: #99."
