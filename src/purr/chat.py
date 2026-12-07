@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -80,8 +81,9 @@ How to answer:
   call show_prs with mark set: Purr marks them, and r in the list reviews them all,
   asking first about any reviewed already. Say so in a line. You can't start reviews
   yourself.
-- A repo can have hundreds of open PRs, and list_prs gives the newest 100 at most: use
-  its author, group and title filters rather than reading through every PR.
+- A repo can have hundreds of open PRs, and list_prs gives 100 at most (the groups that
+  need the user first): use its author, group and title filters rather than reading
+  through every PR.
 - Titles say a lot, but not everything: use find_prs_by_file when the question is about
   a part of the code, and pr_details when you need what a PR is about. Say when you're
   not sure a PR belongs.
@@ -114,10 +116,11 @@ _NUMBERS = {
 }
 TOOL_DEFINITIONS: dict[str, tuple[str, dict]] = {
     LIST_PRS: (
-        "The repo's open PRs, newest first, a line each: its number, its group in Purr's "
-        "list, title, author, who's assigned, and when it was opened and last updated. "
-        f"The filters, all optional, narrow it down; at most {LIST_SHOWN} are listed, with "
-        "how many matched and how many are in each group.",
+        "The repo's open PRs: how many in each group of Purr's list, then under each "
+        "group's name, in the list's order, a line per PR, newest first: its number and "
+        "title, author, what it has to do with the user or who's assigned, and how many "
+        "days ago it was opened and last updated (12d/3d). The filters, all optional, "
+        f"narrow it down; at most {LIST_SHOWN} PRs are listed.",
         _FILTERS,
     ),
     FIND_PRS_BY_FILE: (
@@ -179,6 +182,13 @@ class PRFilter:
     def of(cls, args: dict) -> "PRFilter":
         return cls(**{name: str(args.get(name) or "") for name in ("author", "group", "title")})
 
+    def keeps(self, pr: PR, group: str) -> bool:
+        return (
+            self.author.lower() in pr.author.lower()
+            and self.group.upper() in ("", group)
+            and re.search(self.title, pr.title, re.IGNORECASE) is not None
+        )
+
     def __str__(self) -> str:
         said = [f"by an author matching {self.author!r}"] if self.author else []
         said += [f"in {self.group.upper()}"] if self.group else []
@@ -190,31 +200,30 @@ def pr_lines(
     prs: Iterable[PR], up_next: set[str], today: date, wanted: PRFilter = PRFilter()
 ) -> str:
     """The repo's open PRs that are ``wanted``, as list_prs says them: how many, in which
-    groups, then a line each, newest first, the first LIST_SHOWN."""
+    groups, then the first LIST_SHOWN under their groups' names, in the list's order
+    (each group's PRs newest first). Short: a big repo has hundreds."""
     try:
-        title = re.compile(wanted.title, re.IGNORECASE)
+        re.compile(wanted.title)
     except re.error as e:
         return f"Not a regular expression: {e}."
-    open_prs = sorted((pr for pr in prs if pr.gh_state == GHState.OPEN), key=lambda pr: -pr.number)
+    open_prs = [pr for pr in prs if pr.gh_state == GHState.OPEN]
     groups = {pr.number: label(listed_group(pr, up_next)) for pr in open_prs}
-    listed = [
-        pr
-        for pr in open_prs
-        if wanted.author.lower() in pr.author.lower()
-        and wanted.group.upper() in ("", groups[pr.number])
-        and title.search(pr.title)
-    ]
+    order = {name: i for i, (_, _, name, _) in enumerate(GROUPS)}
+    listed = sorted(
+        (pr for pr in open_prs if wanted.keeps(pr, groups[pr.number])),
+        key=lambda pr: (order.get(groups[pr.number], len(order)), -pr.number),
+    )
     head = f"Today is {today.isoformat()}. {_how_many(len(listed), len(open_prs), wanted)}"
-    lines = [_pr_line(pr, groups[pr.number]) for pr in listed[:LIST_SHOWN]]
     more = len(listed) - LIST_SHOWN
-    tail = [f"…and {more} older ones: narrow it down to see them."] if more > 0 else []
-    return "\n".join([head, _by_group(listed, groups), *lines, *tail])
+    tail = [f"…and {more} more: narrow it down to see them."] if more > 0 else []
+    shown = _grouped(listed[:LIST_SHOWN], groups, today)
+    return "\n".join([head, _by_group(listed, groups), *shown, *tail])
 
 
 def _how_many(matched: int, open_prs: int, wanted: PRFilter) -> str:
     if not str(wanted):
-        return f"{open_prs} open PRs, newest first:"
-    return f"{matched} of {open_prs} open PRs are {wanted}, newest first:"
+        return f"{open_prs} open PRs."
+    return f"{matched} of {open_prs} open PRs are {wanted}."
 
 
 def _by_group(listed: list[PR], groups: dict[int, str]) -> str:
@@ -223,13 +232,23 @@ def _by_group(listed: list[PR], groups: dict[int, str]) -> str:
     return f"By group: {', '.join(named) or 'none'}."
 
 
-def _pr_line(pr: PR, group: str) -> str:
-    parts = [f"#{pr.number}", group, pr.title, f"by {pr.author}"]
-    parts += _yours(pr)
-    if pr.created_at:
-        parts.append(f"opened {pr.created_at[:10]}")
-    parts.append(f"updated {pr.updated_at[:10]}")
-    return " | ".join(parts)
+def _grouped(prs: list[PR], groups: dict[int, str], today: date) -> list[str]:
+    """Each group's name once (``NEEDS YOU:``), then its PRs' lines."""
+    lines: list[str] = []
+    for group, its in groupby(prs, key=lambda pr: groups[pr.number]):
+        lines += [f"{group}:", *(_pr_line(pr, today) for pr in its)]
+    return lines
+
+
+def _pr_line(pr: PR, today: date) -> str:
+    """``#12 Fix the bus · alice · assigned to bob · 12d/3d``: the days since it was
+    opened and since it was last updated."""
+    ages = f"{_days_ago(pr.created_at, today)}/{_days_ago(pr.updated_at, today)}"
+    return " · ".join([f"#{pr.number} {pr.title}", pr.author, *_yours(pr), ages])
+
+
+def _days_ago(at: str | None, today: date) -> str:
+    return f"{(today - date.fromisoformat(at[:10])).days}d" if at else "?"
 
 
 def _yours(pr: PR) -> list[str]:
