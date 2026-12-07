@@ -7,6 +7,7 @@ from rich.color import Color
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from textual import events
 from textual._widget_navigation import find_next_enabled_no_wrap
 from textual.binding import Binding
 from textual.strip import Strip
@@ -147,6 +148,17 @@ class PRList(GroupedList):
 
     def _heading(self, option: Option) -> bool:
         return option.disabled or bool(option.id and option.id.startswith(HEADING))
+
+    async def _on_click(self, event: events.Click) -> None:
+        """A click on a PR puts the cursor on it and leaves you in the list (enter is what
+        goes to its prompt). A click on a heading folds or opens it, as enter does."""
+        event.prevent_default()  # not OptionList's: it selects what's clicked, as enter
+        clicked = event.style.meta.get("option")
+        if clicked is None or self.get_option_at_index(clicked).disabled:
+            return
+        self.highlighted = clicked
+        if self._heading(self.get_option_at_index(clicked)):
+            self.action_select()
 
     def check_action(self, action: str, parameters: tuple) -> bool:
         """On a heading, tab folds or opens it (shift+tab's the other pane still, through

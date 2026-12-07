@@ -169,7 +169,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `shift+tab` | Go to the conversation |
 | `d` / `esc` | Close the diff, back to where you were (`esc` lets a selection go first) |
 
-The mouse works too: scroll anything, and click a line in the diff (`shift`+click selects).
+The mouse works too: scroll anything, click a PR to select it, and click a line in the diff (`shift`+click selects).
 
 ### In the prompt
 
