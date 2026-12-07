@@ -42,9 +42,13 @@ REPO_KEYS = {
     "zoom": Binding("z", "zoom", "Zoom"),
     "open_claude": Binding("c", "open_claude", "Claude Code"),  # also /claude
     "shell": Binding("exclamation_mark", "shell", "Shell"),
-    # Two panes, so either way it's the other one (typing included: tab never
-    # indents the prompt).
-    "switch_pane": Binding("tab,shift+tab", "switch_pane", "Switch pane"),
+    # The repo chat, under the list: to its prompt. Its border says so; in the footer,
+    # tab says it from the list.
+    "chat": Binding("g", "chat", "Ask about the repo", show=False),
+    # Round the panes: the list, the repo chat, the PR's; shift+tab the other way
+    # (typing included: tab never indents a prompt).
+    "switch_pane": Binding("tab", "switch_pane(1)", "Switch pane"),
+    "switch_back": Binding("shift+tab", "switch_pane(-1)", "Switch back", show=False),
 }
 
 
