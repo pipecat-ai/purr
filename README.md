@@ -23,6 +23,7 @@ It was first built to help review the pull requests sent to
   full for risky ones.
 - **Suggests what to review next**: from the PRs nobody has taken.
 - **Talks with you about PRs**: ask the agent anything, or comment on lines of the diff.
+- **Answers questions about a repo**: and finds the PRs you ask for.
 - **Checks PRs against their base**: and against the other open PRs, so work that's
   already done, or under way elsewhere, shows up first.
 - **Fixes PRs when you ask**: a fix, a rebase or a new PR, pushed only once you say so.
@@ -96,6 +97,16 @@ Your own PRs show up only when they're assigned to you. GitHub doesn't let you a
 your own PR, so it waits for a reviewer: it goes to *To merge* once one approves it, and
 to *Needs you* if one requests changes.
 
+### Asking about the repo
+
+The box under the PR list is a chat about the repo's PRs (`g`). Ask which PRs change a
+part of the code, which ones wait on you, or what a group of them has in common.
+
+- The list shows only the PRs it found. `esc` in the list shows all of them again.
+- Ask it to review them, and it marks them: `r` in the list reviews them all.
+- It only reads. It can't review, post or change anything.
+- `/clear` starts a new conversation.
+
 ### Deciding
 
 | The box shows | `a` | `x` |
@@ -127,7 +138,8 @@ The footer shows the keys for where you are. `?` lists all of them.
 | Key | Does |
 |---|---|
 | `enter` | Ask the agent |
-| `tab` | Switch between the list and the PR. On a group's heading, fold or open it. |
+| `tab` | Go round the list, the repo chat and the PR (`shift+tab` the other way). On a group's heading, fold or open it. |
+| `g` | Ask about the repo's PRs |
 | `n` / `p` | Next / previous PR |
 | `/` | Search |
 | `o` | Open on GitHub |
@@ -147,7 +159,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `ctrl+p` | Find any repo or PR |
 | `ctrl+n` | The latest news |
 | `i` | Settings |
-| `esc` | Back a step. In the PR's pane, it stops the agent while it works. |
+| `esc` | Back a step. In the PR's pane or the repo chat, it stops the agent while it works. |
 | `q` | Quit |
 
 ### In the diff
