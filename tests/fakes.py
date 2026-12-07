@@ -432,8 +432,10 @@ class FakeChatAgent:
 
 async def _chat_tool(callbacks, name: str, args: dict) -> str:
     """A chat tool's call, as purr.chat's tools pass it on."""
+    from purr.chat import PRFilter
+
     if name == "list_prs":
-        return await callbacks.list_prs()
+        return await callbacks.list_prs(PRFilter.of(args))
     if name == "find_prs_by_file":
         return await callbacks.find_prs(args["pattern"])
     if name == "pr_details":
