@@ -2180,7 +2180,11 @@ async def test_approving_and_merging_without_a_review(tmp_path):
         repo.select(str(typo), repo=typo.repo)
         await until(pilot, lambda: repo.session.pr is not None and repo.session.pr.ref == typo)
         await until(pilot, lambda: "Not reviewed, and no verdict yet." in decision(app))
-        assert "[a] approve PR" in decision(app) and repo.a_does() == "Approve PR"
+        assert "[a] approve PR" in decision(app)
+        # a goes by the PR under the list's cursor, the box by the pane's: each catches up
+        # on its own, so wait for both (checked at once, it failed once in CI).
+        await until(pilot, lambda: getattr(repo.selected_pr(), "ref", None) == typo)
+        await until(pilot, lambda: repo.a_does() == "Approve PR")
         await pilot.press("a", "a")
         await until(pilot, lambda: "You approved it." in decision(app))
         assert writer.reviews[-1]["event"] == "APPROVE" and writer.reviews[-1]["commit_id"] == "abc"
