@@ -88,6 +88,11 @@ class Config:
         about="Model that suggests what you might ask next in a PR's session once the agent's "
         "done, like Claude Code's prompt suggestions (tab takes it). Empty: no suggestions.",
     )
+    chat_model: str | None = _setting(
+        "claude-sonnet-5-5",
+        about="Model for the repo chat under the PR list (g), which answers questions about "
+        "a repo's PRs and finds the ones you ask for. Empty: Claude Code's default.",
+    )
     review_budget_usd: float | None = _setting(
         None, about="Spending cap per review run, in US dollars. Empty: none."
     )

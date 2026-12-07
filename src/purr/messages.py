@@ -29,6 +29,7 @@ GIT_WORKER = "git"
 LEAD_WORKER = "lead"
 SUGGEST_WORKER = "suggestions"
 UP_NEXT_WORKER = "upnext"
+CHAT_WORKER = "chat"
 
 # -- Jobs (see purr.jobs): each request names the worker that handles it, and its reply.
 
@@ -560,6 +561,50 @@ class ChooseReviewSkill(Request[Done]):
     skill: str | None
 
 
+# The repo chat (CHAT_WORKER): a conversation about one repo's PRs (see purr.chat).
+
+
+@dataclass(kw_only=True)
+class ChatHistory:
+    """The repo chat so far (transcript entries), and whether its agent is at work."""
+
+    entries: list[dict] = field(default_factory=list)
+    working: bool = False
+
+
+@dataclass(kw_only=True)
+class GetChat(Request[ChatHistory]):
+    """The repo's chat so far."""
+
+    worker: ClassVar[str] = CHAT_WORKER
+    repo: str
+
+
+@dataclass(kw_only=True)
+class AskRepo(Request[Done]):
+    """Say something in the repo's chat: its agent reads it at once, at work or not."""
+
+    worker: ClassVar[str] = CHAT_WORKER
+    repo: str
+    text: str
+
+
+@dataclass(kw_only=True)
+class StopChat(Request[Done]):
+    """Stop what the repo chat's agent is doing (esc). Answers once it's stopped."""
+
+    worker: ClassVar[str] = CHAT_WORKER
+    repo: str
+
+
+@dataclass(kw_only=True)
+class ClearChat(Request[Done]):
+    """Start the repo's chat over, in a new conversation (/clear)."""
+
+    worker: ClassVar[str] = CHAT_WORKER
+    repo: str
+
+
 @dataclass(kw_only=True)
 class PurrEvent(BusDataMessage):
     """Base for Purr's broadcast events.
@@ -646,6 +691,38 @@ class SessionMessage(PurrEvent):
     recorded: ClassVar[bool] = False
     pr: str
     message: dict
+
+
+@dataclass(kw_only=True)
+class ChatMessage(PurrEvent):
+    """One transcript entry from a repo chat's agent (see SessionMessage)."""
+
+    kind: ClassVar[str] = "chat.message"
+    recorded: ClassVar[bool] = False
+    repo: str
+    message: dict
+
+
+@dataclass(kw_only=True)
+class ChatProgress(PurrEvent):
+    """A repo chat's agent started working, or stopped."""
+
+    kind: ClassVar[str] = "chat.progress"
+    recorded: ClassVar[bool] = False
+    repo: str
+    working: bool
+
+
+@dataclass(kw_only=True)
+class ChatShowPRs(PurrEvent):
+    """A repo chat's agent found these PRs: the list shows just them (none: all again),
+    marked if ``mark``, for r to review them."""
+
+    kind: ClassVar[str] = "chat.show_prs"
+    recorded: ClassVar[bool] = False
+    repo: str
+    numbers: list[int] = field(default_factory=list)
+    mark: bool = False
 
 
 @dataclass(kw_only=True)

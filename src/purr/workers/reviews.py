@@ -135,18 +135,6 @@ def _started_with(run: "_Run") -> str | None:
     return run.skill if runs_skill(run.plan) else None
 
 
-def _metrics(result: AgentResult) -> dict:
-    """A run's numbers, as Store.finish_run takes them."""
-    return {
-        "model": result.model,
-        "cost_usd": result.cost_usd,
-        "turns": result.turns,
-        "duration_ms": result.duration_ms,
-        "api_duration_ms": result.api_duration_ms,
-        "usage": result.usage,
-    }
-
-
 @dataclass
 class _Run:
     """One run of the agent on a PR, as it was launched (see ReviewWorker._launch)."""
@@ -804,7 +792,7 @@ class ReviewWorker(BaseWorker):
         """Record a run that went well. A review, or a follow-up that submitted one, is
         finished; then the PR needs you, or a follow-up's rests (see Store.resting_state):
         done only if you'd given your verdict on it as it is."""
-        await self._store.finish_run(run.id, result=_metrics(result))
+        await self._store.finish_run(run.id, result=result.metrics())
         if run.submitted or not run.followup:
             summary = run.submitted.get("summary") or result.text or "No summary."
             findings: list[Finding] = run.submitted.get("findings", [])
@@ -829,7 +817,7 @@ class ReviewWorker(BaseWorker):
         entry = {"kind": "error", "text": str(error)}
         await self._store.add_message(run.id, run.ref, entry)
         await self._store.finish_run(
-            run.id, error=str(error), result=_metrics(result) if result else None
+            run.id, error=str(error), result=result.metrics() if result else None
         )
         if run.followup:
             await self.send_bus_message(

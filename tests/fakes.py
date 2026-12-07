@@ -195,6 +195,10 @@ class FakeRepos:
         """From ``stats``: PRRef -> [FileChange]; None (not synced) for the rest."""
         return getattr(self, "stats", {}).get(pr.ref)
 
+    async def files_of(self, pr):
+        """The paths in ``stats``; none (not synced) for the rest."""
+        return frozenset(change.path for change in getattr(self, "stats", {}).get(pr.ref, []))
+
     async def new_commits(self, pr, since):
         return getattr(self, "commits", None)
 
@@ -378,6 +382,63 @@ class FakeAgent:
 
 
 _VERDICT_EVENTS = {"APPROVE": ActionKind.APPROVE, "REQUEST_CHANGES": ActionKind.REQUEST_CHANGES}
+
+
+class FakeChatAgent:
+    """Stands in for purr.chat.ClaudeChatAgent: each run calls the tools in ``calls``
+    (name and arguments, as the agent would; their answers go to ``said``) and then
+    answers ``answer``. Set ``gate`` to hold runs until it's set, ``fail_with`` to make
+    them raise."""
+
+    def __init__(self):
+        self.runs: list[dict] = []
+        self.sessions: set[str] = set()
+        self.entries: dict[str, list[dict]] = {}
+        self.gate = None
+        self.fail_with: str | None = None
+        self.calls: list[tuple[str, dict]] = []
+        self.said: list[str] = []
+        self.read: list[str] = []  # what you wrote while it worked, as it read it
+        self.answer = "Found them."
+
+    def session_exists(self, session_id, cwd):
+        return session_id in self.sessions
+
+    def history(self, session_id, cwd):
+        return list(self.entries.get(session_id, []))
+
+    async def run(self, *, repo, cwd, session_id, resume, prompt, callbacks, inbox):
+        from purr.review.agent import AgentResult
+
+        self.runs.append(
+            {"repo": repo, "cwd": cwd, "session_id": session_id, "resume": resume, "prompt": prompt}
+        )
+        self.sessions.add(session_id)
+        log = self.entries.setdefault(session_id, [])
+        log.append({"kind": "user", "text": prompt})
+        if self.gate:
+            await self.gate.wait()
+        while not inbox.empty():
+            self.read.append(inbox.get_nowait())
+        if self.fail_with:
+            raise RuntimeError(self.fail_with)
+        for name, args in self.calls:
+            self.said.append(await _chat_tool(callbacks, name, args))
+        entry = {"kind": "text", "text": self.answer}
+        log.append(entry)
+        await callbacks.on_message(entry)
+        return AgentResult(text=self.answer, cost_usd=0.01, turns=1, model="chat-model")
+
+
+async def _chat_tool(callbacks, name: str, args: dict) -> str:
+    """A chat tool's call, as purr.chat's tools pass it on."""
+    if name == "list_prs":
+        return await callbacks.list_prs()
+    if name == "find_prs_by_file":
+        return await callbacks.find_prs(args["pattern"])
+    if name == "pr_details":
+        return await callbacks.pr_details(args["numbers"])
+    return await callbacks.show_prs(args["numbers"], args.get("mark", False))
 
 
 class FakeWriter:

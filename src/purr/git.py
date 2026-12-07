@@ -816,14 +816,14 @@ class GitRepos:
 
         async def shared(other: PR) -> Overlap | None:
             async with limit:
-                common = tuple(sorted(files & await self._files_of(other)))
+                common = tuple(sorted(files & await self.files_of(other)))
             return Overlap(other.number, other.title, other.author, common) if common else None
 
         found = [o for o in await asyncio.gather(*map(shared, theirs)) if o]
         self._forget_files(pr.repo, theirs)
         return tuple(sorted(found, key=lambda o: (-len(o.files), -o.number)))
 
-    async def _files_of(self, pr: PR) -> frozenset[str]:
+    async def files_of(self, pr: PR) -> frozenset[str]:
         """The files an open PR changes, from the clone, kept by head (empty if it isn't
         synced: no network)."""
         key = (pr.ref, pr.head_sha)

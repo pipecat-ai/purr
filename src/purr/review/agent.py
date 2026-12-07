@@ -504,6 +504,17 @@ class AgentResult:
     model: str | None = None
     usage: dict = field(default_factory=dict)  # tokens, as the API reports them
 
+    def metrics(self) -> dict:
+        """The run's numbers, as Store.finish_run takes them."""
+        return {
+            "model": self.model,
+            "cost_usd": self.cost_usd,
+            "turns": self.turns,
+            "duration_ms": self.duration_ms,
+            "api_duration_ms": self.api_duration_ms,
+            "usage": self.usage,
+        }
+
 
 class ReviewAgent(Protocol):
     def session_exists(self, session_id: str, worktree: Path) -> bool:
@@ -1018,12 +1029,15 @@ def _agent_result(message: ResultMessage) -> AgentResult:
     )
 
 
-class _Run:
-    """One run of a review session: follows its messages until it's done, passing their
-    transcript entries on, and sends in what you write meanwhile (``inbox``)."""
+class AgentRun:
+    """One run of an agent session (a review's, or the repo chat's): follows its messages
+    until it's done, passing their transcript entries on (``on_message``), and sends in
+    what you write meanwhile (``inbox``)."""
 
-    def __init__(self, callbacks: ReviewCallbacks, inbox: "asyncio.Queue[str] | None"):
-        self.callbacks = callbacks
+    def __init__(
+        self, on_message: Callable[[dict], Awaitable[None]], inbox: "asyncio.Queue[str] | None"
+    ):
+        self.on_message = on_message
         self.inbox = inbox
         self.result = AgentResult()
         self.running: dict[str, str] = {}  # background tasks (agents, shells) still at work
@@ -1046,7 +1060,7 @@ class _Run:
     async def finish(self) -> AgentResult:
         """Say the run is done (with its last turn's result entry), and return its result."""
         if self.done:
-            await self.callbacks.on_message(self.done)
+            await self.on_message(self.done)
         return self.result
 
     def _over(self) -> bool:
@@ -1118,7 +1132,7 @@ class _Run:
             if entry["kind"] == "result":
                 self.done = entry  # a turn's end, maybe not the run's
                 continue
-            await self.callbacks.on_message(entry)
+            await self.on_message(entry)
 
 
 class ClaudeReviewAgent:
@@ -1198,8 +1212,8 @@ class ClaudeReviewAgent:
             plan=plan,
             model=model,
         )
-        run = _Run(callbacks, inbox)
         async with ClaudeSDKClient(options) as client:
+            run = AgentRun(callbacks.on_message, inbox)
             await client.query(prompt)
             await run.follow(client)
         return await run.finish()

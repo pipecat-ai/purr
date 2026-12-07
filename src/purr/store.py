@@ -399,6 +399,16 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE reviews ADD COLUMN tools TEXT;
     """,
+    # Each repo's chat (see purr.chat): the Claude Code session it's in, till /clear
+    # starts another. Its runs, messages and what you asked are kept as a PR's are, as
+    # number 0 (CHAT_NUMBER).
+    """
+    CREATE TABLE chats (
+        repo       TEXT PRIMARY KEY COLLATE NOCASE,
+        session_id TEXT NOT NULL,
+        started_at TEXT NOT NULL
+    );
+    """,
 ]
 
 # "Needs you" first, then in-flight reviews, then the pool, then done.
@@ -1123,6 +1133,25 @@ class Store:
             (pr.repo, pr.number),
         )
         return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
+
+    # -- The repo chats -----------------------------------------------------------
+
+    async def chat_session(self, repo: str) -> str | None:
+        """The session the repo's chat is in; None before its first message, or after
+        /clear."""
+        row = await self._fetchone("SELECT session_id FROM chats WHERE repo = ?", (repo,))
+        return row["session_id"] if row else None
+
+    async def set_chat_session(self, repo: str, session_id: str | None) -> None:
+        """The repo's chat goes on in ``session_id`` (None: in a new one, next time)."""
+        if session_id is None:
+            await self._db.execute("DELETE FROM chats WHERE repo = ?", (repo,))
+        else:
+            await self._db.execute(
+                "INSERT OR REPLACE INTO chats (repo, session_id, started_at) VALUES (?, ?, ?)",
+                (repo, session_id, _now()),
+            )
+        await self._db.commit()
 
     # -- What's new for you ------------------------------------------------------
 
