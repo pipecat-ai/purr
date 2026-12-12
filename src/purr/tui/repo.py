@@ -19,6 +19,7 @@ from purr.messages import FetchDetails, GetDiff, SkipUpNext
 from purr.models import PR, GHState, PRState, UpNext
 from purr.tui.chat import RepoChat
 from purr.tui.diffview import DiffPane
+from purr.tui.editing import EmacsInput
 from purr.tui.keys import REPO_KEYS
 from purr.tui.lists import (
     DONE_SHOWN,
@@ -47,7 +48,7 @@ NEARBY = 10  # PRs below the cursor whose details are fetched ahead
 PANE_EVERY = 0.1  # seconds: how often the PR's pane catches up with a cursor moving fast
 
 
-class SearchBox(Input):
+class SearchBox(EmacsInput):
     """The PR list's search: enter or esc goes back to the list, the search kept."""
 
     BINDINGS = [

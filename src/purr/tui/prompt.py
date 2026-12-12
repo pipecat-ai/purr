@@ -31,7 +31,7 @@ from textual.widgets.option_list import Option
 
 from purr.chat import CHAT_NUMBER
 from purr.models import PRRef
-from purr.tui.editing import EmacsArea
+from purr.tui.editing import EmacsArea, EmacsInput
 from purr.tui.switcher import short_name
 
 NEWLINE_KEYS = ("shift+enter", "ctrl+j")
@@ -202,7 +202,7 @@ class HistorySearchScreen(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog", id="history"):
             yield Label("Search what you've asked", classes="hint")
-            yield Input(value=self._query, placeholder="Type to search…", id="history-query")
+            yield EmacsInput(value=self._query, placeholder="Type to search…", id="history-query")
             yield OptionList(id="history-items")
             yield Label("↑ ↓ choose · enter puts it in the prompt · esc cancel", classes="hint")
 

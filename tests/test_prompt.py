@@ -2,6 +2,7 @@
 
 from textual.app import App, ComposeResult
 
+from purr.tui.editing import EmacsInput
 from purr.tui.prompt import PromptArea
 
 
@@ -38,6 +39,25 @@ async def test_emacs_keys_move_kill_and_yank():
         assert box.cursor_location == (0, 8)
         await pilot.press("alt+less_than_sign")
         assert box.cursor_location == (0, 0)
+
+
+class OneLine(App):
+    def compose(self) -> ComposeResult:
+        yield EmacsInput(id="line")
+
+
+async def test_alt_d_deletes_a_word_forward_in_a_one_line_box():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two  three", "home")
+        await pilot.press("alt+d")  # to the end of the word, as in Emacs
+        assert line.value == " two  three"
+        await pilot.press("alt+d")  # the blanks before the next, too
+        assert line.value == "  three"
+        await pilot.press("alt+d", "alt+d")  # nothing left: nothing happens
+        assert line.value == ""
 
 
 async def test_ctrl_p_and_n_go_through_what_you_asked():

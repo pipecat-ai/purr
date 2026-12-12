@@ -8,10 +8,15 @@ down, alt+</alt+> the start and end of the text, ctrl+k/u/w and alt+d kill, ctrl
 yanks what was killed, ctrl+_ undoes. ctrl+space sets the mark: moving then selects
 from it (ctrl+w kills what's selected), until you type, or esc or ctrl+g, which let
 go of it (and of a shift selection), before they do anything else.
+
+The one-line boxes (the searches, the repo to watch) are :class:`EmacsInput`: Textual's
+own keys, which have some of Emacs's (ctrl+a/e, ctrl+k/u/w), and alt+d.
 """
 
+import re
+
 from textual.binding import Binding
-from textual.widgets import TextArea
+from textual.widgets import Input, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location, Selection
 
 
@@ -120,3 +125,15 @@ class EmacsArea(TextArea):
     def action_yank(self) -> None:
         if self._killed:
             self.insert(self._killed)
+
+
+class EmacsInput(Input):
+    """An :class:`Input` where alt+d deletes the next word, as in Emacs."""
+
+    BINDINGS = [Binding("alt+d", "kill_word_right", "Delete a word forward", show=False)]
+
+    _NEXT_WORD = re.compile(r"\W*\w+")  # to the end of the word (Textual's: the next start)
+
+    def action_kill_word_right(self) -> None:
+        word = self._NEXT_WORD.match(self.value, self.cursor_position)
+        self.delete(self.cursor_position, word.end() if word else len(self.value))
