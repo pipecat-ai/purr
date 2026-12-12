@@ -8,10 +8,16 @@ down, alt+</alt+> the start and end of the text, ctrl+k/u/w and alt+d kill, ctrl
 yanks what was killed, ctrl+_ undoes. ctrl+space sets the mark: moving then selects
 from it (ctrl+w kills what's selected), until you type, or esc or ctrl+g, which let
 go of it (and of a shift selection), before they do anything else.
+
+The one-line boxes (the searches, the repo to watch) are :class:`EmacsInput`: Textual's
+own keys, which have some of Emacs's (ctrl+a/e), and the same killing and yanking:
+ctrl+k/u/w and alt+d kill, ctrl+y yanks.
 """
 
+import re
+
 from textual.binding import Binding
-from textual.widgets import TextArea
+from textual.widgets import Input, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location, Selection
 
 
@@ -120,3 +126,52 @@ class EmacsArea(TextArea):
     def action_yank(self) -> None:
         if self._killed:
             self.insert(self._killed)
+
+
+class EmacsInput(Input):
+    """An :class:`Input` that kills and yanks as Emacs does (see the module)."""
+
+    BINDINGS = [
+        Binding("ctrl+k", "kill_line", "Kill to the end", show=False),
+        Binding("ctrl+u", "kill_line_start", "Kill to the start", show=False),
+        Binding("ctrl+w,alt+backspace", "kill_word_left", "Kill a word back", show=False),
+        Binding("alt+d", "kill_word_right", "Kill a word forward", show=False),
+        Binding("ctrl+y", "yank", "Yank what was killed", show=False),
+    ]
+
+    # Emacs's words: to the end of the next one, or the start of the last (Textual's
+    # alt+backspace deletes forward, and its own word right stops at the next start).
+    _NEXT_WORD = re.compile(r"\W*\w+")
+    _LAST_WORD = re.compile(r"\w+\W*$")
+
+    _killed = ""  # what ctrl+k, ctrl+u, ctrl+w or alt+d took last, for ctrl+y
+
+    def action_kill_line(self) -> None:
+        self._kill(len(self.value))
+
+    def action_kill_line_start(self) -> None:
+        self._kill(0)
+
+    def action_kill_word_left(self) -> None:
+        """A word back; with something selected, that (Emacs's ctrl+w)."""
+        if not self.selection.is_empty:
+            self.cursor_position, other = self.selection
+            self._kill(other)
+            return
+        word = self._LAST_WORD.search(self.value[: self.cursor_position])
+        self._kill(word.start() if word else 0)
+
+    def action_kill_word_right(self) -> None:
+        word = self._NEXT_WORD.match(self.value, self.cursor_position)
+        self._kill(word.end() if word else len(self.value))
+
+    def _kill(self, to: int) -> None:
+        """Delete from the cursor to ``to``, kept for ctrl+y."""
+        start, end = sorted((self.cursor_position, to))
+        if start != end:
+            self._killed = self.value[start:end]
+            self.delete(start, end)
+
+    def action_yank(self) -> None:
+        if self._killed:
+            self.insert_text_at_cursor(self._killed)
