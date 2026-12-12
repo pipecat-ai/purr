@@ -81,6 +81,29 @@ async def test_a_one_line_box_kills_and_yanks_as_emacs_does():
         assert line.value == "  two two"
 
 
+class TwoBoxes(App):
+    ENABLE_COMMAND_PALETTE = False
+
+    def compose(self) -> ComposeResult:
+        yield PromptArea(id="box")
+        yield EmacsInput(id="line")
+
+
+async def test_what_one_box_kills_another_yanks():
+    app = TwoBoxes()
+    async with app.run_test() as pilot:
+        box, line = app.query_one(PromptArea), app.query_one(EmacsInput)
+        box.focus()
+        await pilot.press(*"fix the bus", "alt+backspace")
+        line.focus()
+        await pilot.press("ctrl+y")  # the prompt's kill, in the search
+        assert (box.text, line.value) == ("fix the ", "bus")
+        await pilot.press("home", "ctrl+k")
+        box.focus()
+        await pilot.press("ctrl+a", "ctrl+y")  # and the search's, in the prompt
+        assert (box.text, line.value) == ("busfix the ", "")
+
+
 async def test_ctrl_p_and_n_go_through_what_you_asked():
     app = OneBox()
     async with app.run_test() as pilot:

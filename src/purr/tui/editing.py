@@ -7,7 +7,8 @@ of the line, ctrl+b/f and alt+b/f a character or a word, ctrl+p/n a line up or
 down, alt+</alt+> the start and end of the text, ctrl+k/u/w and alt+d kill, ctrl+y
 yanks what was killed, ctrl+_ undoes. ctrl+space sets the mark: moving then selects
 from it (ctrl+w kills what's selected), until you type, or esc or ctrl+g, which let
-go of it (and of a shift selection), before they do anything else.
+go of it (and of a shift selection), before they do anything else. What's killed in
+one box can be yanked in any other (:class:`KillRing`).
 
 The one-line boxes (the searches, the repo to watch) are :class:`EmacsInput`: Textual's
 own keys, which have some of Emacs's (ctrl+a/e), and the same killing and yanking:
@@ -19,6 +20,12 @@ import re
 from textual.binding import Binding
 from textual.widgets import Input, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location, Selection
+
+
+class KillRing:
+    """What was killed last, in any box: ctrl+y yanks it in any other, as in Emacs."""
+
+    text = ""
 
 
 class EmacsArea(TextArea):
@@ -46,7 +53,6 @@ class EmacsArea(TextArea):
     TAKES_OVER = {"next_alert", "command_palette"}  # the app's ctrl+n/p: lines, here
 
     # On the class: TextArea moves the cursor while it's being made, before __init__ ends.
-    _killed = ""  # what ctrl+k, ctrl+u, ctrl+w or alt+d took last, for ctrl+y
     _marking = False  # ctrl+space: moving selects, from where it was pressed
 
     # -- The mark: ctrl+space, then moving selects; esc or ctrl+g lets go -------------
@@ -120,12 +126,12 @@ class EmacsArea(TextArea):
         """Delete from the cursor to ``to``, kept for ctrl+y."""
         start, end = sorted((self.cursor_location, to))
         if start != end:
-            self._killed = self.get_text_range(start, end)
+            KillRing.text = self.get_text_range(start, end)
             self.delete(start, end)
 
     def action_yank(self) -> None:
-        if self._killed:
-            self.insert(self._killed)
+        if KillRing.text:
+            self.insert(KillRing.text)
 
 
 class EmacsInput(Input):
@@ -143,8 +149,6 @@ class EmacsInput(Input):
     # alt+backspace deletes forward, and its own word right stops at the next start).
     _NEXT_WORD = re.compile(r"\W*\w+")
     _LAST_WORD = re.compile(r"\w+\W*$")
-
-    _killed = ""  # what ctrl+k, ctrl+u, ctrl+w or alt+d took last, for ctrl+y
 
     def action_kill_line(self) -> None:
         self._kill(len(self.value))
@@ -169,9 +173,9 @@ class EmacsInput(Input):
         """Delete from the cursor to ``to``, kept for ctrl+y."""
         start, end = sorted((self.cursor_position, to))
         if start != end:
-            self._killed = self.value[start:end]
+            KillRing.text = self.value[start:end]
             self.delete(start, end)
 
     def action_yank(self) -> None:
-        if self._killed:
-            self.insert_text_at_cursor(self._killed)
+        if KillRing.text:
+            self.insert_text_at_cursor(KillRing.text)

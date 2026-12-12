@@ -209,7 +209,7 @@ In the one-line boxes (the searches, the repo to watch), only some do: `ctrl+a` 
 | `alt+<` / `alt+>` | Start / end of the text |
 | `ctrl+k` / `ctrl+u` | Cut to the end / start of the line |
 | `ctrl+w` / `alt+d` | Cut the word before / after |
-| `ctrl+y` | Paste what those keys cut |
+| `ctrl+y` | Paste what those keys cut, in any box |
 | `ctrl+space` | Start selecting from here |
 | `shift`+arrows | Select |
 | `ctrl+x` / `ctrl+c` / `ctrl+v` | Cut / copy / paste |
