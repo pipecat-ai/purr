@@ -81,6 +81,50 @@ async def test_a_one_line_box_kills_and_yanks_as_emacs_does():
         assert line.value == "  two two"
 
 
+async def test_kills_in_a_row_are_one():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two three", "alt+backspace", "alt+backspace", "ctrl+y")
+        assert line.value == "one two three"  # killed back: each in front of the last
+        await pilot.press("home", "alt+d", "alt+d", "end", "ctrl+y")
+        assert line.value == " threeone two"  # and forward: each after
+        await pilot.press("home", "alt+d", "right", "alt+d", "end", "ctrl+y")
+        assert line.value == " two"  # a move between: two kills, the newest yanked
+
+    # The same in the prompt: ctrl+k twice, the line and its break.
+    app = OneBox()
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptArea)
+        box.focus()
+        box.set_text("first\nsecond")
+        box.move_cursor((0, 0))
+        await pilot.press("ctrl+k", "ctrl+k", "ctrl+e", "ctrl+y")
+        assert box.text == "secondfirst\n"
+
+
+async def test_alt_y_after_a_yank_goes_back_through_the_kills():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        # three, two and one killed apart (a move between), the newest last.
+        await pilot.press(*"one two three", "alt+backspace", "left", "alt+backspace")
+        await pilot.press("left", "alt+backspace", "end")
+        assert line.value == "  "
+        await pilot.press("ctrl+y")
+        assert line.value == "  one"
+        await pilot.press("alt+y")
+        assert line.value == "  two"
+        await pilot.press("alt+y", "alt+y")  # further back, then round to the newest
+        assert line.value == "  one"
+        await pilot.press("alt+y", "ctrl+y")  # ctrl+y yanks from where alt+y got to
+        assert line.value == "  twotwo"
+        await pilot.press("space", "alt+y")  # not right after a yank: nothing
+        assert line.value == "  twotwo "
+
+
 class TwoBoxes(App):
     ENABLE_COMMAND_PALETTE = False
 
