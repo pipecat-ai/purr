@@ -60,6 +60,27 @@ async def test_alt_d_deletes_a_word_forward_in_a_one_line_box():
         assert line.value == ""
 
 
+async def test_a_one_line_box_kills_and_yanks_as_emacs_does():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two three", "home", "alt+d", "end", "ctrl+y")
+        assert line.value == " two threeone"  # alt+d's word, yanked at the end
+        await pilot.press("ctrl+w", "home", "ctrl+y")  # a word back
+        assert line.value == "threeone two "
+        await pilot.press("alt+backspace")  # the same, as in Emacs (Textual's: forward)
+        assert line.value == " two "  # the cursor was after what it yanked
+        await pilot.press("home", "right", "ctrl+k", "ctrl+y", "ctrl+y")  # to the end
+        assert line.value == " two two "  # and ctrl+y yanks it again
+        await pilot.press("left", "ctrl+u", "end", "ctrl+y")  # to the start
+        assert line.value == "  two two"
+        await pilot.press("shift+home", "ctrl+w")  # what's selected
+        assert line.value == ""
+        await pilot.press("ctrl+y")
+        assert line.value == "  two two"
+
+
 async def test_ctrl_p_and_n_go_through_what_you_asked():
     app = OneBox()
     async with app.run_test() as pilot:

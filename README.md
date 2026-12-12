@@ -199,7 +199,7 @@ The mouse works too: scroll anything, click a PR to select it, and click a line 
 
 These work wherever you type: the prompt, a comment, a file in Purr's editor.
 
-In the one-line boxes (the searches, the repo to watch), only some do: `ctrl+a` / `ctrl+e`, `ctrl+k` / `ctrl+u`, `ctrl+w` / `alt+d`, `shift`+arrows and `ctrl+x` / `ctrl+c` / `ctrl+v`.
+In the one-line boxes (the searches, the repo to watch), only some do: `ctrl+a` / `ctrl+e`, `ctrl+k` / `ctrl+u`, `ctrl+w` / `alt+d`, `ctrl+y`, `shift`+arrows and `ctrl+x` / `ctrl+c` / `ctrl+v`.
 
 | Key | Does |
 |---|---|
