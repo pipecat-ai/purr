@@ -2673,12 +2673,12 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
         for _ in range(5):
             await pilot.press("n")
             stops.append(here())
-        assert [stop.split("  ")[0] for stop in stops] == [
-            "▾ a.py", "⋯ 9 lines (space)", "▴ 20 of 28 lines (space)", "▾ b.py", "@@ -1 +1 @@"
-        ]  # fmt: skip
+        expected = ["▾ a.py", "▲▼      9 lines", "▲       20 of 28 lines", "▾ b.py", "@@ -1 +1 @@"]
+        assert len(stops) == len(expected)
+        assert all(stop.startswith(start) for stop, start in zip(stops, expected, strict=True))
         assert {"Changes", "Open/close", "Conversation"} <= footer(app)
         await pilot.press("p", "p")
-        assert here().startswith("▴ 20 of 28 lines")
+        assert here().startswith("▲       20 of 28 lines")
         # A shut file's hunks aren't stops.
         await pilot.press("p", "p", "space", "n")
         assert here().startswith("▾ b.py")
@@ -2713,11 +2713,11 @@ async def test_space_shows_the_lines_around_the_changes(tmp_path):
         # as on GitHub; the header goes up with what's left, staying on screen.
         while not (view.current() and view.current().gap):
             await pilot.press("down")
-        assert "▴ 20 of 200 lines (space)" in view.current().text.plain
+        assert "▲       20 of 200 lines (space)" in view.current().text.plain
         on_screen = view.cursor - round(view.scroll_offset.y)
         await pilot.press("space")
         await until(pilot, lambda: any("line_200 = 200" in text for text in texts()))
-        assert "▴ 20 of 180 lines (space)  @@" in view.current().text.plain
+        assert "▲       20 of 180 lines (space)  @@" in view.current().text.plain
         assert view.cursor - round(view.scroll_offset.y) == on_screen
         assert "line_181 = 181" in view._rows[view.cursor + 1].text.plain
         assert "line_200 = 200" in view._rows[view.cursor + 20].text.plain
@@ -2735,13 +2735,13 @@ async def test_space_shows_the_lines_around_the_changes(tmp_path):
         await pilot.press("tab")
         await until(pilot, lambda: view.has_focus)
         await pilot.press("up", *["space"] * 8)
-        assert "⋯ 20 lines (space)  @@" in view.current().text.plain
+        assert "▲▼      20 lines (space)  @@" in view.current().text.plain
         await pilot.press("space")
         assert "line_1 = 1" in view.current().text.plain
         assert not any(row.gap and row.line for row in view._rows)
 
         # After the last hunk, the rest of the file (the file's read: 1 line).
-        assert texts()[-1].endswith("⋯ 1 line (space)")
+        assert texts()[-1].endswith("▲▼      1 line (space)")
         await pilot.press("end", "space")
         assert "last = 1" in texts()[-1] and "last = 1" in view.current().text.plain
 

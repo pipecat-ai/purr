@@ -101,7 +101,8 @@ class _Around(NamedTuple):
     source: str | None
 
 
-STEP = 20  # lines a gap's ▾ or ▴ shows more of, as on GitHub
+STEP = 20  # lines a gap's ▼ or ▲ shows more of, as on GitHub
+ARROWS = {1: "▼", -1: "▲", 0: "▲▼"}  # a gap's rows: down, up, or all of it
 WHOLE = sys.maxsize  # shown from the top: all of a gap's lines (e)
 
 
@@ -266,9 +267,9 @@ def _gap_lines(
 
 
 def _expanders(index: int, gap: Gap, header: Line | None, left: int | None) -> list[Row]:
-    """A gap's rows, as on GitHub: ``▾`` for STEP more lines down from above it, ``▴`` for
+    """A gap's rows, as on GitHub: ``▼`` for STEP more lines down from above it, ``▲`` for
     STEP more up from the hunk under it (with its header). One for all that's left, once
-    that's STEP at most; at the top of the file, only ``▴``; after the last hunk, ``▾``."""
+    that's STEP at most; at the top of the file, only ``▲``; after the last hunk, ``▼``."""
 
     def row(step: int) -> Row:
         line = header if step <= 0 else None
@@ -282,16 +283,19 @@ def _expanders(index: int, gap: Gap, header: Line | None, left: int | None) -> l
 
 
 def _gap_text(header: Line | None, step: int, left: int | None) -> Text:
-    """``▴ 20 of 397 lines (space)  @@ -398,21 +398,30 @@ class Service:``, what's left
-    out first (a long header runs off a narrow pane); ``⋯ 12 lines (space)`` for all of
-    them; after the last hunk, until the file's read, ``▾ more of the file (space)``."""
-    text = Text(" " * len(INDENT))
+    """``▲  20 of 397 lines (space)  @@ -398,21 +398,30 @@ class Service:``, what's left
+    out first (a long header runs off a narrow pane); ``▲▼  12 lines (space)`` for all of
+    them; after the last hunk, until the file's read, ``▼  more of the file (space)``. The
+    arrows over the line numbers, as on GitHub, bold on a shade of their own."""
+    arrow = ARROWS[step]
+    chip = f"bold {LINE_STYLES['@@']} on {palette().expander}"
+    text = Text().append(f"{arrow:^{len(INDENT) - 2}}", chip).append("  ")
     if left is None:
-        text.append("▾ more of the file")
+        text.append("more of the file")
     elif step == 0:
-        text.append(f"⋯ {left} line{'s' if left != 1 else ''}")
+        text.append(f"{left} line{'s' if left != 1 else ''}")
     else:
-        text.append(f"{'▾' if step > 0 else '▴'} {STEP} of {left} lines")
+        text.append(f"{STEP} of {left} lines")
     text.append(" (space)", "dim")
     if header:
         text.append("  ").append(header.text.expandtabs(TAB), LINE_STYLES["@@"])
