@@ -2933,6 +2933,14 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         assert [line.text for line in view.selected()] == [
             "-    pass", "+    self.lock = asyncio.Lock()", " line 2"
         ]  # fmt: skip
+        # A bar before what's selected (the cursor's row too), the background faint.
+        top = round(view.scroll_offset.y)
+        barred = [
+            y + top
+            for y in range(view.size.height)
+            if view.render_line(y).text.lstrip().startswith("▌")
+        ]
+        assert barred == list(range(view.cursor - 2, view.cursor + 1))
         await pilot.press("escape")  # esc lets the selection go first
         assert view.anchor is None and repo.diff_shown
         await pilot.press("up", "up", "ctrl+@", "down", "down")  # a mark, as in Emacs
