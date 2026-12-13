@@ -27,6 +27,10 @@ What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, th
 hunk's header (or a row after the last hunk): ``tab`` there shows those lines, from the
 file as it is in the PR, and hides them again. They can be asked about, not commented
 on: GitHub takes comments only on the diff's lines.
+
+The code is a column as wide as the diff's widest line (and a comment's box), in the
+middle of a view wider than that. With the room (full screen, say), the files are listed
+at its left (see purr.tui.filelist): a click goes to one.
 """
 
 import asyncio
@@ -42,7 +46,7 @@ from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.color import Color
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.geometry import Size
 from textual.message import Message
 from textual.screen import ModalScreen
@@ -71,7 +75,18 @@ from purr.models import PR, DraftComment, PRRef, Quote
 from purr.tui.boxes import BOX_WIDTH
 from purr.tui.code import colored_source
 from purr.tui.dialogs import ConfirmScreen
-from purr.tui.diffrows import CONVERSATION, INDENT, Row, Said, first_opened, moved, rows, said
+from purr.tui.diffrows import (
+    CONVERSATION,
+    INDENT,
+    Row,
+    Said,
+    first_opened,
+    moved,
+    rows,
+    said,
+    widest,
+)
+from purr.tui.filelist import LIST_FROM, FileList
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
 from purr.tui.prompt import PromptArea
@@ -129,10 +144,13 @@ class DiffView(ScrollView, can_focus=True):
             super().__init__()
             self.files, self.at = files, at
 
+    class Placed(Message):
+        """The cursor's on a row: another one, or the rows were laid out again."""
+
     COMPONENT_CLASSES = {"diff-view--cursor", "diff-view--selected"}
     TAKES_OVER = {"next_alert", "command_palette"}  # the app's ctrl+n/p: they move here
     DEFAULT_CSS = """
-    DiffView { height: 1fr; }
+    DiffView { width: 1fr; height: 1fr; }
     DiffView > .diff-view--cursor { background: $accent 30%; }
     DiffView > .diff-view--selected { background: $accent 15%; }
     """
@@ -158,6 +176,7 @@ class DiffView(ScrollView, can_focus=True):
     def load(self, files: Sequence[File]) -> None:
         """Another diff: nothing opened, said or selected yet."""
         self.files = files
+        self._widest = widest(files)  # the code's column: this wide, as files open or not
         self.opened: set[int] = set()
         self.comments: list[Said] = []
         self.shut: set[str] = set()  # the comments shown as a line (resolved ones, at first)
@@ -402,6 +421,18 @@ class DiffView(ScrollView, can_focus=True):
         if on_comment != self._on_comment:  # r: reply on a comment, review elsewhere
             self._on_comment = on_comment
             self.refresh_bindings()
+        self.post_message(self.Placed())
+
+    def jump_to(self, file: int) -> None:
+        """A file opened, the cursor on its line, at the top of the view (a click in the
+        list of files)."""
+        if file not in self.opened:
+            self.show(self.comments, self.opened | {file})
+        if not self.marking:
+            self.anchor = None
+        self._place(self._file_row(file))
+        # Once the file's rows are in the view's size: before, it can't scroll that far.
+        self.call_after_refresh(glide_to, self, self.cursor)
 
     # The mouse wheel scrolls; the cursor comes along, so keys act where you look.
     def on_mouse_scroll_down(self) -> None:
@@ -475,6 +506,12 @@ class DiffView(ScrollView, can_focus=True):
 
     # -- Drawing ---------------------------------------------------------------------
 
+    def column(self) -> int:
+        """How wide the code is drawn: as its widest line (opened or not, so it doesn't
+        move as files open), and a little room after it; in the middle of a view wider
+        than that. Lines wider than the view scroll sideways, from its left edge."""
+        return min(self.size.width, max(self._widest, self.virtual_size.width) + COLUMN_ROOM)
+
     def render_line(self, y: int) -> Strip:
         index = self.scroll_offset.y + y
         width = self.size.width
@@ -482,10 +519,16 @@ class DiffView(ScrollView, can_focus=True):
             return Strip.blank(width, self.rich_style)
         # The view's colors under the line's own, green or red behind a line added or
         # removed (lighter in the cursor's hunk); the cursor's, or the selection's, across
-        # the whole row.
+        # the whole column.
         style = self.rich_style + self._behind(index) + self._highlight(index)
-        x = self.scroll_offset.x
-        return self._strip(index).apply_style(style).crop_extend(x, x + width, style)
+        x, column = self.scroll_offset.x, self.column()
+        row = self._strip(index).apply_style(style).crop_extend(x, x + column, style)
+        if column == width:
+            return row
+        left = (width - column) // 2
+        right = width - left - column
+        blank = self.rich_style
+        return Strip.join([Strip.blank(left, blank), row, Strip.blank(right, blank)])
 
     def _behind(self, index: int) -> Style:
         """Behind a row: green or red, if it's a line added or removed (see _changed), and
@@ -553,6 +596,9 @@ def _hunk_around(rows: Sequence[Row], index: int) -> tuple[int, int] | None:
         last += 1
     return first, last
 
+
+# Columns left after the code's widest line, before the view's middle is worked out.
+COLUMN_ROOM = 2
 
 # How much lighter (darker, in a light theme) the rows of the cursor's hunk are.
 HUNK_LIFT = 0.05
@@ -675,7 +721,32 @@ class DiffPane(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Working(id="diff-working")
-        yield DiffView(id="diff")
+        with Horizontal(id="diff-body"):
+            yield FileList(id="diff-files")
+            yield DiffView(id="diff")
+
+    # -- The list of files, at the left when there's room -----------------------------
+
+    def on_resize(self) -> None:
+        self._fit_list()
+
+    def _fit_list(self) -> None:
+        """The list shown when the pane's wide enough for it and the code, with files to
+        list (not while the diff's on its way)."""
+        files = self.query_one(FileList)
+        files.display = self.size.width >= LIST_FROM and len(self.view.files) > 1
+
+    @on(DiffView.Placed)
+    def _placed(self, event: DiffView.Placed) -> None:
+        view, here = self.view, self.view.current()
+        self.query_one(FileList).sync(view.files, view.comments, here.file if here else 0)
+        self._fit_list()
+
+    @on(FileList.OptionSelected, "#diff-files")
+    def _to_file(self, event: FileList.OptionSelected) -> None:
+        event.stop()  # the repo view's are its list's: a PR asked about
+        self.view.jump_to(int(event.option.id or 0))
+        self.view.focus()
 
     @property
     def view(self) -> DiffView:

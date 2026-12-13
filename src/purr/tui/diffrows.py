@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import NamedTuple
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from purr.diff import File, Gap, Line, gaps, mover
@@ -285,6 +286,15 @@ def _numbered(line: Line, words: Text | None = None) -> Text:
 
 
 INDENT = " " * 12  # under the code, past the line numbers
+
+
+def widest(files: Sequence[File]) -> int:
+    """How wide the files' rows can be: their longest line, numbered (each file's, opened or
+    not), or a comment's box under one."""
+    longest = (cell_len(line.text.expandtabs(TAB)) for f in files for line in f.lines)
+    return len(INDENT) + max(BOX_WIDTH, max(longest, default=0))
+
+
 _COLORS = {"you": "yellow", "agent": "magenta", "github": "cyan"}
 
 
