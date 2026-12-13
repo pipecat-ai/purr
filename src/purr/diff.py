@@ -96,13 +96,23 @@ class Gap:
     last: int | None
     offset: int
 
-    def lines(self, source: list[str]) -> list[Line]:
-        """Its lines, from the file as it is in the PR (``source``, a line each)."""
-        last = len(source) if self.last is None else min(self.last, len(source))
+    @property
+    def size(self) -> int | None:
+        """How many lines it is; None after the last hunk, until the file's read."""
+        return None if self.last is None else self.last - self.first + 1
+
+    def lines(self, source: list[str], start: int = 0, end: int | None = None) -> list[Line]:
+        """Its lines, from the file as it is in the PR (``source``, a line each): all of
+        them, or from its ``start``-th to before its ``end``-th."""
+        news = range(self.first, self.first + self.size_in(source))[start:end]
         return [
-            Line(" ", f" {source[new - 1]}", new - self.offset, new, outside=True)
-            for new in range(self.first, last + 1)
+            Line(" ", f" {source[new - 1]}", new - self.offset, new, outside=True) for new in news
         ]
+
+    def size_in(self, source: list[str]) -> int:
+        """How many lines it is, in the file as it is in the PR (``source``)."""
+        last = len(source) if self.last is None else min(self.last, len(source))
+        return max(last - self.first + 1, 0)
 
 
 @lru_cache(maxsize=64)

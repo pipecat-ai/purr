@@ -168,7 +168,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 |---|---|
 | `n` / `p` | Next / previous change: a file, or a hunk. The hunk you're in is shaded. |
 | `↑` / `↓` | Up or down a line (or `ctrl+p` / `ctrl+n`, `k` / `j`) |
-| `space` | Open or close a file or a comment. On a `@@` line, show the lines around it. |
+| `space` | Open or close a file or a comment. On `▾` or `▴`, show 20 more lines around a change. |
 | `e` | Open all files, then show them whole, then close them |
 | `u` | Only what the agent changed and you haven't pushed, or all of the diff again |
 | `shift+↑` / `shift+↓` | Select lines (or `ctrl+space`, then move) |
