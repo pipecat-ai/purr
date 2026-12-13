@@ -3,7 +3,7 @@ about and comment on, next to the PR's conversation (see DiffPane.fit);
 ``esc`` or ``d`` closes it.
 
 Files start as a line each (all of them opened if the diff is short; those with
-comments on them, if not): ``tab`` opens or closes the one the cursor's in. ``e`` opens
+comments on them, if not): ``space`` opens or closes the one the cursor's in. ``e`` opens
 all of them; again, shows them whole (the lines around the changes too); again, closes
 them. ``n``/``p`` go to the next or previous change (a file, or an opened file's hunk).
 ``shift+↑``/``shift+↓`` (or ``ctrl+space`` and moving) select lines;
@@ -12,7 +12,7 @@ conversation. ``c`` writes a comment on them, or rewrites yours under the cursor
 and ``x`` removes it.
 
 Yours go to GitHub as you save them. The comments the agent proposes show too,
-and the PR's review threads on GitHub: each in a box under its line, which ``tab``
+and the PR's review threads on GitHub: each in a box under its line, which ``space``
 closes to a line (resolved threads start that way) and opens again.
 
 Lines added and removed have a green or red background, under their code in its
@@ -24,13 +24,14 @@ toward the text) shows them at a glance. The hunk the cursor's in is a little li
 (darker, in a light theme), to the end. The rows are laid out in purr.tui.diffrows.
 
 What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, the
-hunk's header (or a row after the last hunk): ``tab`` there shows those lines, from the
+hunk's header (or a row after the last hunk): ``space`` there shows those lines, from the
 file as it is in the PR, and hides them again. They can be asked about, not commented
 on: GitHub takes comments only on the diff's lines.
 
 The code is a column as wide as the diff's widest line (80 to 120 columns), in the
 middle of a view wider than that. With the room, the files are in a tree at its left
-(see purr.tui.filelist): a click goes to one.
+(see purr.tui.filelist): a click goes to one. ``tab`` goes to the conversation, and
+back.
 """
 
 import asyncio
@@ -166,8 +167,7 @@ class DiffView(ScrollView, can_focus=True):
         Binding("shift+down", "select(1)", "Select down", key_display="⇧↓", group=_SELECT),
         Binding("ctrl+space,ctrl+@", "mark", "Mark", show=False),
         Binding("escape,ctrl+g", "unselect", "Unselect"),  # only while selecting
-        # Here rather than on the pane: tab would move the focus otherwise.
-        Binding("tab,space", "toggle_here", "Open/close", key_display="tab"),
+        Binding("space", "toggle_here", "Open/close"),
     ]
 
     def __init__(self, **kwargs):
@@ -718,7 +718,7 @@ class DiffPane(Vertical):
         Binding("p", "next_change(-1)", "Previous change", group=_CHANGES),
         Binding("escape,d", "close", "Close"),  # selecting, esc unselects: d, then
         *pane_keys(["approve", "merge"]),
-        Binding("shift+tab", "repo('switch_pane')", "Review", key_display="⇧tab"),
+        *pane_keys(["switch_pane"], switch_pane="Review"),  # tab or shift+tab: the PR's pane
     ]
 
     def __init__(self, **kwargs):

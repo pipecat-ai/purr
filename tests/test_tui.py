@@ -757,7 +757,7 @@ async def test_the_mouse_scrolls_the_list_and_the_diff(tmp_path):
         assert prs.scroll_offset.y == scrolled
 
         # The diff: the wheel scrolls it, and the cursor comes along.
-        await pilot.press("d", "down", "tab")  # (past the conversation, at the top)
+        await pilot.press("d", "down", "space")  # (past the conversation, at the top)
         view = repo.diff.view
         await until(pilot, lambda: len(view._rows) > 100)
         await wheel(pilot, view, times=10)
@@ -2673,17 +2673,17 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
             await pilot.press("n")
             stops.append(here())
         assert [stop.split("  ")[0] for stop in stops] == [
-            "▾ a.py", "⋯ 9 lines (tab)", "⋯ 28 lines (tab)", "▾ b.py", "@@ -1 +1 @@"
+            "▾ a.py", "⋯ 9 lines (space)", "⋯ 28 lines (space)", "▾ b.py", "@@ -1 +1 @@"
         ]  # fmt: skip
         assert "Changes" in footer(app)
         await pilot.press("p", "p")
         assert here().startswith("⋯ 28 lines")
         # A shut file's hunks aren't stops.
-        await pilot.press("p", "p", "tab", "n")
+        await pilot.press("p", "p", "space", "n")
         assert here().startswith("▾ b.py")
 
 
-async def test_tab_shows_the_lines_around_the_changes(tmp_path):
+async def test_space_shows_the_lines_around_the_changes(tmp_path):
     from purr.models import PRRef
     from purr.tui.diffview import CommentScreen
 
@@ -2708,13 +2708,13 @@ async def test_tab_shows_the_lines_around_the_changes(tmp_path):
         def texts() -> list[str]:
             return [row.text.plain for row in view._rows]
 
-        # tab on the hunk's header: the 200 lines above it, read from the PR's version;
+        # space on the hunk's header: the 200 lines above it, read from the PR's version;
         # the header stays on screen, the lines nearest it just above.
         while not (view.current() and view.current().gap):
             await pilot.press("down")
-        await pilot.press("tab")
+        await pilot.press("space")
         await until(pilot, lambda: any("line_1 = 1" in text for text in texts()))
-        assert view.current().gap and "▴ 200 lines (tab)" in view.current().text.plain
+        assert view.current().gap and "▴ 200 lines (space)" in view.current().text.plain
         top = round(view.scroll_offset.y)
         assert top <= view.cursor < top + view.size.height
         assert "line_200 = 200" in view._rows[view.cursor - 1].text.plain
@@ -2727,16 +2727,16 @@ async def test_tab_shows_the_lines_around_the_changes(tmp_path):
         prompt = app.main.repo.session.query_one("#prompt")
         await until(pilot, lambda: prompt.text == "About a.py:200: ")
 
-        # After the last hunk, the rest of the file; tab again hides what's shown.
-        await pilot.press("shift+tab")
+        # After the last hunk, the rest of the file; space again hides what's shown.
+        await pilot.press("tab")
         await until(pilot, lambda: view.has_focus)
         while not (view.current() and view.current().gap and not view.current().line):
             await pilot.press("down")
-        await pilot.press("tab")
+        await pilot.press("space")
         await until(pilot, lambda: "last = 1" in texts()[-1])
-        await pilot.press("tab")
+        await pilot.press("space")
         await until(pilot, lambda: "last = 1" not in texts()[-1])
-        assert texts()[-1].endswith("⋯ 1 more line (tab)")
+        assert texts()[-1].endswith("⋯ 1 more line (space)")
 
 
 async def test_d_opens_the_diff_at_once_while_its_on_its_way(tmp_path):
@@ -2882,16 +2882,16 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         assert not repo.query_one("#left").display and repo.session.display
         view = repo.query_one(DiffView)
         # The PR's review threads on GitHub come in a box under their line (their file
-        # opens); tab shuts one to a line, and opens it again.
+        # opens); space shuts one to a line, and opens it again.
         await until(pilot, lambda: rows(view, "│ Say why"))
         # Last, the rest of the file; above it, a box: one step, highlighted whole.
         await pilot.press("end")
         assert view.current().gap and not view.current().line
         await pilot.press("up")
         assert view.current().said.thread == "T1" and view.current().text.plain.endswith("╮")
-        await pilot.press("tab")
+        await pilot.press("space")
         await until(pilot, lambda: rows(view, "▸ carol ─ Say why"))
-        await pilot.press("tab")
+        await pilot.press("space")
         await until(pilot, lambda: rows(view, "│ Say why"))
         # enter on it: your reply, posted to the thread on GitHub when you save it.
         await pilot.press("enter")
@@ -2909,13 +2909,13 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         assert app.purr._writer.edits[0][0] == "C9"
         assert app.purr._writer.edits[0][1].startswith("Gone, right?")
         await pilot.press("end")
-        await pilot.press("home", "n", "n", "tab", "home")  # and the README's file shuts
+        await pilot.press("home", "n", "n", "space", "home")  # and the README's file shuts
         # (first, what's said on the PR itself: the conversation, nothing yet)
         await until(pilot, lambda: len(view._rows) == 3 and view.cursor == 0)
         assert "Conversation" in view.current().text.plain
-        await pilot.press("down", "tab")  # tab (or space) opens the file, and shuts it
+        await pilot.press("down", "space")  # space (or a click) opens the file, and shuts it
         await until(pilot, lambda: len(view._rows) > 3)
-        await pilot.press("down", "tab")
+        await pilot.press("down", "space")
         await until(pilot, lambda: len(view._rows) == 3 and view.cursor == 1)
         await pilot.press("space")
         await until(pilot, lambda: len(view._rows) > 3)
@@ -2951,7 +2951,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         await until(pilot, lambda: not repo.session.state().working)
         await pilot.press("shift+tab")  # from the PR's pane back to the diff, and back
         assert focused(app) == "diff"
-        await pilot.press("shift+tab")  # (in the diff, tab opens and shuts)
+        await pilot.press("tab")  # tab too, both ways
         assert focused(app) == "transcript"
         await pilot.press("tab")
         assert focused(app) == "diff"
