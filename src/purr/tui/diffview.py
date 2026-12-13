@@ -24,8 +24,8 @@ toward the text) shows them at a glance. The hunk the cursor's in is a little li
 (darker, in a light theme), to the end. The rows are laid out in purr.tui.diffrows.
 
 What the diff leaves out around its hunks (see purr.diff.gaps) has rows, as on GitHub
-(see purr.tui.diffrows._expanders): ``space`` on ``▾`` shows 20 more of those lines down
-from the hunk above, on ``▴`` (the next hunk's header) 20 more up from it, and on a row
+(see purr.tui.diffrows._expanders): ``space`` on ``▼`` shows 20 more of those lines down
+from the hunk above, on ``▲`` (the next hunk's header) 20 more up from it, and on a row
 for the last 20 or fewer, all of them, from the file as it is in the PR. ``e`` shows them
 all, and hides them again. They can be asked about, not commented on: GitHub takes
 comments only on the diff's lines.

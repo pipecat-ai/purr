@@ -2,7 +2,8 @@
 
 from purr.diff import parse
 from purr.models import DraftComment
-from purr.tui.diffrows import WHOLE, first_opened, moved, rows, said
+from purr.tui.diffrows import INDENT, WHOLE, first_opened, moved, rows, said
+from purr.tui.theme import palette
 
 DIFF = """diff --git a/src/bus.py b/src/bus.py
 index 1111111..2222222 100644
@@ -86,7 +87,7 @@ def test_a_box_for_each_comment_under_its_line():
         "            │ Race here                        │",
         "            ╰──────────────────────────────────╯",
         "            ╶─ ▸ carol · resolved ─ Typo ─╴",  # shut: its top line, and how it starts
-        "            ▾ more of the file (space)",  # after the last hunk
+        "    ▼       more of the file (space)",  # after the last hunk
         "            ╭─ ▾ dave · outdated ──────────────╮",  # on no line of this diff: last
         "            │ Old code                         │",
         "            ╰──────────────────────────────────╯",
@@ -210,8 +211,8 @@ def test_a_band_where_a_hunk_starts_and_behind_the_lines_left_out():
     banded = [row.text.plain.strip() for row in view if _changed(row) == band]
     assert banded == [
         "@@ -1,2 +1,2 @@",
-        "⋯ 7 lines (space)  @@ -10,2 +10,2 @@ def f():",
-        "▾ more of the file (space)",
+        "▲▼      7 lines (space)  @@ -10,2 +10,2 @@ def f():",
+        "▼       more of the file (space)",
     ]
     assert _changed(view[0]) == Style()  # the file's own line
     assert palette().band not in {palette().added, palette().removed, palette().unpushed}
@@ -288,7 +289,7 @@ def test_code_in_no_known_language_is_plain():
         "            @@ -1 +1 @@",
         "    1       -a",
         "         1  +b",
-        "            ▾ more of the file (space)",
+        "    ▼       more of the file (space)",
     ]
 
 
@@ -307,13 +308,19 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
     # last hunk, more of the file.
     assert plain(rows([file], {0}, [])) == [
         "▾ a.py  +2 −2",
-        "            ⋯ 3 lines (space)  @@ -4,2 +4,2 @@ def f():",
+        "    ▲▼      3 lines (space)  @@ -4,2 +4,2 @@ def f():",
         *first,
-        "            ▾ 20 of 24 lines (space)",
-        "            ▴ 20 of 24 lines (space)" + header,
+        "    ▼       20 of 24 lines (space)",
+        "    ▲       20 of 24 lines (space)" + header,
         *second,
-        "            ▾ more of the file (space)",
+        "    ▼       more of the file (space)",
     ]
+    # The arrows over the line numbers, bold on a shade of their own; the rest plain.
+    down = rows([file], {0}, [])[5]
+    assert down.step == 1 and [str(span.style) for span in down.text.spans][0] == (
+        f"bold cyan on {palette().expander}"
+    )
+    assert down.text.style == "" and down.text.spans[0].end == len(INDENT) - 2
     source = "".join(f"l{n}\n" for n in range(1, 41))
 
     def shown(down: int, up: int) -> list[str]:
@@ -324,19 +331,19 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
     assert shown(20, 0) == [
         *first[1:],
         *lines(*range(6, 26)),
-        "            ⋯ 4 lines (space)" + header,
+        "    ▲▼      4 lines (space)" + header,
         *second,
     ]
     # 20 up from the second: its header goes up with what's left.
     assert shown(0, 20) == [
         *first[1:],
-        "            ⋯ 4 lines (space)" + header,
+        "    ▲▼      4 lines (space)" + header,
         *lines(*range(10, 30)),
         *second,
     ]
     assert shown(2, 1) == [
-        *first[1:], *lines(6, 7), "            ▾ 20 of 21 lines (space)",
-        "            ▴ 20 of 21 lines (space)" + header, *lines(29), *second,
+        *first[1:], *lines(6, 7), "    ▼       20 of 21 lines (space)",
+        "    ▲       20 of 21 lines (space)" + header, *lines(29), *second,
     ]  # fmt: skip
     # All of them: the header's a line again.
     assert shown(20, 20) == [
@@ -349,8 +356,7 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
     after = rows([file], {0}, [], revealed={(0, 7): (WHOLE, 0)}, sources={"a.py": source})
     assert plain(after)[-10:] == lines(*range(31, 41))
     assert (
-        plain(rows([file], {0}, [], sources={"a.py": source}))[-1]
-        == "            ⋯ 10 lines (space)"
+        plain(rows([file], {0}, [], sources={"a.py": source}))[-1] == "    ▲▼      10 lines (space)"
     )
     assert all(row.line.outside for row in after if row.line and (row.line.new or 0) > 30)
     # A file that ends with the last hunk: nothing after it.
@@ -358,7 +364,7 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
     assert plain(ends)[-1] == "        30  +A"
     # Far down from the top of the file: only ▴.
     [low] = parse("diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -30 +30 @@\n-a\n+A\n")
-    assert plain(rows([low], {0}, []))[1] == "            ▴ 20 of 29 lines (space)  @@ -30 +30 @@"
+    assert plain(rows([low], {0}, []))[1] == "    ▲       20 of 29 lines (space)  @@ -30 +30 @@"
 
 
 def test_whats_said_moves_with_commits_not_pushed_yet():

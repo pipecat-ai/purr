@@ -34,6 +34,7 @@ class Palette:
     unpushed: str  # behind one the agent changed, not pushed yet: blue, faint
     unpushed_bar: str  # the bar beside it: blue
     band: str  # behind where a hunk starts, and the lines left out: toward the text, faint
+    expander: str  # behind a gap's arrows, over the line numbers: toward the text, more
 
 
 # How much green, or red, goes into the background behind a changed line. Red more on a
@@ -45,6 +46,7 @@ UNPUSHED_TINT = 0.3
 # And the text's color behind a hunk's start (and the lines left out): no color of its
 # own, as green, red, blue and the cursor's each say something else.
 BAND_TINT = 0.16
+EXPANDER_TINT = 0.32  # behind a gap's arrows (▲ ▼), so they stand out on the band
 
 
 def _removed_tint(dark: bool) -> float:
@@ -69,6 +71,7 @@ def _solarized(background: str, *, dark: bool) -> Palette:
         unpushed=_tint(background, BLUE, UNPUSHED_TINT),
         unpushed_bar=BLUE,
         band=_tint(background, BASE0 if dark else BASE00, BAND_TINT),
+        expander=_tint(background, BASE0 if dark else BASE00, EXPANDER_TINT),
     )
 
 
@@ -128,6 +131,7 @@ def _from_theme(theme: str, variables: dict[str, str], *, dark: bool) -> Palette
         unpushed=_tint(variables["background"], variables["primary"], UNPUSHED_TINT),
         unpushed_bar=Color.parse(variables["primary"]).hex6,
         band=_tint(variables["background"], variables["foreground"], BAND_TINT),
+        expander=_tint(variables["background"], variables["foreground"], EXPANDER_TINT),
     )
 
 
