@@ -759,6 +759,7 @@ class DiffPane(Vertical):
         self.pr, self._diff, self._threads, self._only = pr, PRDiff(diff=""), [], False
         self._files = ()
         self.border_title = f"Diff #{pr.number}"
+        self.query_one(FileList).reset()
         self.view.load(())
         self.view.show([])
         self.query_one(Working).start(time.monotonic(), doing="Getting the diff")

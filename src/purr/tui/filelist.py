@@ -1,6 +1,7 @@
 """The diff's files, in a tree at its left when it has the room (full screen, say), as
 GitHub's diff has: each folder once, what's in it under it, a level in (a folder with
-only a folder in it is named with it: ``src/purr/tui/``), in the diff's order. Each file
+only a folder in it is named with it: ``src/purr/tui/``), in the diff's order. A click
+on a folder shuts it, and again opens it. Each file
 says what's in it: the lines it adds and removes, the comments on it, and a bar if the
 agent changed it and that's not pushed yet. The list is as wide as its widest row needs
 (within limits). The file the cursor's in is highlighted; a click goes to a file, at
@@ -9,9 +10,11 @@ its start. It takes no focus: ``n``/``p`` go through the files.
 
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from typing import NamedTuple
 
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.text import Text
+from textual import on
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
@@ -25,9 +28,19 @@ INDENT = "  "  # a level in the tree
 _EDGES = 2  # the list's border and its padding
 
 
+class Node(NamedTuple):
+    """A row of the tree: a file (``file``, its index) or a folder (``file`` None)."""
+
+    depth: int
+    name: str  # a folder's, with those it alone holds (purr/tui)
+    file: int | None
+    path: str  # all of it, from the top
+
+
 class FileList(OptionList, can_focus=False):
-    """The diff's files but the conversation (the first), in a tree: a folder is a row
-    of its own, not one to choose; a file's id is its index in the diff's files."""
+    """The diff's files but the conversation (the first), in a tree. A click on a folder
+    shuts it (its row only) or opens it again; a file's id is its index in the diff's
+    files, for the diff to go to."""
 
     DEFAULT_CSS = """
     FileList {
@@ -36,7 +49,6 @@ class FileList(OptionList, can_focus=False):
         border-right: solid $foreground 15%;
         padding: 0 1 0 0;
         background: transparent;
-        & > .option-list--option-disabled { color: $foreground; }  /* folders: as drawn */
     }
     """
 
@@ -44,7 +56,15 @@ class FileList(OptionList, can_focus=False):
         super().__init__(**kwargs)
         self._files: Sequence[File] = ()
         self._said: tuple[int, ...] = ()  # the comments on each file
+        self._tree: list[Node] = []
+        self._shut: set[str] = set()  # the folders shut, by path
+        self._here = 0  # the file the cursor's in
         self._rows: dict[int, int] = {}  # a file's option, by the file's index
+        self._folders: dict[int, str] = {}  # a folder's path, by its option
+
+    def reset(self) -> None:
+        """Another PR's diff: its folders open."""
+        self._shut = set()
 
     def sync(self, files: Sequence[File], comments: Sequence[Said], here: int) -> None:
         """The files (again, if they or their comments changed), and the one the cursor's
@@ -53,28 +73,62 @@ class FileList(OptionList, can_focus=False):
         said = tuple(counts[f.path] for f in files)
         if files is not self._files or said != self._said:
             self._files, self._said = files, said
-            self._list(files, said)
-        self.highlighted = self._rows.get(here)
+            self._tree = tree([(i, f.path) for i, f in enumerate(files) if f.path])
+            self._lay_out()
+            widest = max((self._width(node) for node in self._tree), default=0)
+            self.styles.width = min(max(widest + _EDGES, LIST_WIDTH[0]), LIST_WIDTH[1])
+        self._here = here
+        self.highlighted = self._row_of(here)
 
-    def _list(self, files: Sequence[File], said: tuple[int, ...]) -> None:
-        listed = [(i, f.path) for i, f in enumerate(files) if f.path]  # not the conversation
-        options, self._rows, widest = [], {}, 0
-        for depth, name, index in tree(listed):
-            if index is None:
-                options.append(Option(_folder(depth, name), disabled=True))
-                widest = max(widest, len(INDENT * depth) + len(name) + 1)
+    @on(OptionList.OptionSelected)
+    def _chosen(self, event: OptionList.OptionSelected) -> None:
+        """A folder: shut, or open again, the list staying where it was. (A file's for
+        the diff.)"""
+        folder = self._folders.get(event.option_index)
+        if folder is None:
+            return
+        event.stop()
+        self._shut ^= {folder}
+        y = self.scroll_y
+        self._lay_out()
+        self.highlighted = self._row_of(self._here)
+        self.call_after_refresh(self.scroll_to, y=y, animate=False)
+
+    def _lay_out(self) -> None:
+        """The tree's rows, but those in a shut folder."""
+        options: list[Option] = []
+        self._rows, self._folders = {}, {}
+        for node in self._tree:
+            if any(node.path.startswith(f"{shut}/") for shut in self._shut):
                 continue
-            entry = _Entry(depth, name, files[index], said[index])
-            self._rows[index] = len(options)
-            options.append(Option(entry, id=str(index)))
-            widest = max(widest, entry.width)
+            if node.file is None:
+                self._folders[len(options)] = node.path
+                options.append(Option(_folder(node, node.path in self._shut)))
+            else:
+                self._rows[node.file] = len(options)
+                entry = _Entry(node, self._files[node.file], self._said[node.file])
+                options.append(Option(entry, id=str(node.file)))
         self.set_options(options)
-        self.styles.width = min(max(widest + _EDGES, LIST_WIDTH[0]), LIST_WIDTH[1])
+
+    def _row_of(self, file: int) -> int | None:
+        """A file's row; in a shut folder, the folder's."""
+        if file in self._rows:
+            return self._rows[file]
+        path = self._files[file].path if 0 < file < len(self._files) else ""
+        shut = (row for row, folder in self._folders.items() if folder in self._shut)
+        return next((row for row in shut if path.startswith(f"{self._folders[row]}/")), None)
+
+    def _width(self, node: Node) -> int:
+        """The columns a row takes, all of it shown, opened or not."""
+        if node.file is None:
+            return len(INDENT * node.depth) + len(_ARROWS[0]) + len(node.name) + 1
+        marks = _marks(self._files[node.file], self._said[node.file])
+        return len(INDENT * node.depth) + len(node.name) + 2 + marks.cell_len
 
 
-def tree(paths: Sequence[tuple[int, str]]) -> list[tuple[int, str, int | None]]:
-    """``(index, path)``s as a tree, a row each, in their order: ``(depth, name, index)``
-    for a file, ``(depth, name, None)`` for a folder, above what's in it."""
+def tree(paths: Sequence[tuple[int, str]]) -> list[Node]:
+    """``(index, path)``s as a tree, a row each, in their order: each folder above what's
+    in it, a level in."""
     root: dict = {}
     for index, path in paths:
         *folders, name = path.split("/")
@@ -82,32 +136,38 @@ def tree(paths: Sequence[tuple[int, str]]) -> list[tuple[int, str, int | None]]:
         for folder in folders:
             node = node.setdefault(folder, {})
         node[name] = index
-    return list(_walk(root, 0))
+    return list(_walk(root, 0, ""))
 
 
-def _walk(node: dict, depth: int) -> Iterator[tuple[int, str, int | None]]:
+def _walk(node: dict, depth: int, above: str) -> Iterator[Node]:
     for name, child in node.items():
         if isinstance(child, int):
-            yield depth, name, child
+            yield Node(depth, name, child, above + name)
             continue
         while len(child) == 1 and isinstance(only := next(iter(child.values())), dict):
             name, child = f"{name}/{next(iter(child))}", only  # src/purr/tui: one row
-        yield depth, name, None
-        yield from _walk(child, depth + 1)
+        yield Node(depth, name, None, above + name)
+        yield from _walk(child, depth + 1, f"{above}{name}/")
 
 
-def _folder(depth: int, name: str) -> Text:
-    return Text.assemble(INDENT * depth, (f"{name}/", "dim"), no_wrap=True, overflow="ellipsis")
+_ARROWS = ("▾ ", "▸ ")  # a folder open, shut
+
+
+def _folder(node: Node, shut: bool) -> Text:
+    """``▾ tui/``: its files' names under its own, a level in."""
+    return Text.assemble(
+        INDENT * node.depth, (_ARROWS[shut], "dim"), (f"{node.name}/", "dim"),
+        no_wrap=True, overflow="ellipsis",
+    )  # fmt: skip
 
 
 class _Entry:
     """A file's option: its name, in a level, to the left, as much as fits; what's in it
     to the right."""
 
-    def __init__(self, depth: int, name: str, file: File, comments: int):
-        self.depth, self.name, self.file = depth, name, file
+    def __init__(self, node: Node, file: File, comments: int):
+        self.depth, self.name, self.file = node.depth, node.name, file
         self.marks = _marks(file, comments)
-        self.width = len(INDENT * depth) + len(name) + 2 + self.marks.cell_len  # all shown
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         indent = INDENT * self.depth
