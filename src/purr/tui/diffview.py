@@ -42,6 +42,7 @@ from functools import lru_cache, partial
 from typing import TYPE_CHECKING, cast
 
 from rich.color import Color as RichColor
+from rich.segment import Segment
 from rich.style import Style
 from textual import events, on
 from textual.app import ComposeResult
@@ -153,8 +154,8 @@ class DiffView(ScrollView, can_focus=True):
     TAKES_OVER = {"next_alert", "command_palette"}  # the app's ctrl+n/p: they move here
     DEFAULT_CSS = """
     DiffView { width: 1fr; height: 1fr; }
-    DiffView > .diff-view--cursor { background: $accent 30%; }
-    DiffView > .diff-view--selected { background: $accent 15%; }
+    DiffView > .diff-view--cursor { background: $accent 15%; color: $accent; }
+    DiffView > .diff-view--selected { background: $accent 10%; }
     """
     BINDINGS = [
         Binding("up,k,ctrl+p", "move(-1)", "Up", show=False),
@@ -526,10 +527,11 @@ class DiffView(ScrollView, can_focus=True):
             return Strip.blank(width, self.rich_style)
         # The view's colors under the line's own, green or red behind a line added or
         # removed (lighter in the cursor's hunk); the cursor's, or the selection's, across
-        # the whole column.
+        # the whole column, faint, and a bar in the cell before the row.
         style = self.rich_style + self._behind(index) + self._highlight(index)
         x, column = self.scroll_offset.x, self.column()
-        row = self._strip(index).apply_style(style).crop_extend(x, x + column, style)
+        row = self._strip(index).apply_style(style).crop_extend(x, x + column - LEAD, style)
+        row = Strip.join([self._lead(index, style), row])
         if column == width:
             return row
         left = (width - column) // 2
@@ -551,11 +553,26 @@ class DiffView(ScrollView, can_focus=True):
         first, last = self._here  # the cursor's row, or its box
         if first <= index <= last:
             return self._background("diff-view--cursor")
-        if self.anchor is not None and min(self.anchor, self.cursor) <= index <= max(
-            self.anchor, self.cursor
-        ):  # what selected() takes: from where you started to the cursor, both in
+        if self._marked(index):
             return self._background("diff-view--selected")
         return Style()
+
+    def _marked(self, index: int) -> bool:
+        """Under the cursor (its row, or its box), or selected: what selected() takes,
+        from where you started to the cursor, both in."""
+        first, last = self._here
+        if first <= index <= last:
+            return True
+        ends = sorted((self.anchor, self.cursor)) if self.anchor is not None else (1, 0)
+        return ends[0] <= index <= ends[1]
+
+    def _lead(self, index: int, style: Style) -> Strip:
+        """The cell before a row: a bar on what enter or c would take (the cursor's row,
+        its box, or what's selected); else blank."""
+        if not self._marked(index):
+            return Strip.blank(LEAD, style)
+        bar = Style(color=self.get_component_rich_style("diff-view--cursor").color)
+        return Strip([Segment(CURSOR_BAR, style + bar)], LEAD)
 
     def _strip(self, index: int) -> Strip:
         if index not in self._strips:
@@ -606,6 +623,8 @@ def _hunk_around(rows: Sequence[Row], index: int) -> tuple[int, int] | None:
 
 # Columns left after the code's widest line, before the view's middle is worked out.
 COLUMN_ROOM = 2
+LEAD = 1  # of them, the one before every row: a bar there on the cursor's, or the selection
+CURSOR_BAR = "▌"
 CODE_LEAST = 80  # the code's columns at least: room for comments' boxes under it
 CODE_WIDTH = 120  # the code's columns at most, beside the PR's conversation
 
