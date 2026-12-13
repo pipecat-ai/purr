@@ -86,7 +86,7 @@ def test_a_box_for_each_comment_under_its_line():
         "            │ Race here                        │",
         "            ╰──────────────────────────────────╯",
         "            ╶─ ▸ carol · resolved ─ Typo ─╴",  # shut: its top line, and how it starts
-        "            ⋯ the rest of the file (tab)",  # after the last hunk
+        "            ⋯ the rest of the file (space)",  # after the last hunk
         "            ╭─ ▾ dave · outdated ──────────────╮",  # on no line of this diff: last
         "            │ Old code                         │",
         "            ╰──────────────────────────────────╯",
@@ -210,8 +210,8 @@ def test_a_band_where_a_hunk_starts_and_behind_the_lines_left_out():
     banded = [row.text.plain.strip() for row in view if _changed(row) == band]
     assert banded == [
         "@@ -1,2 +1,2 @@",
-        "⋯ 7 lines (tab)  @@ -10,2 +10,2 @@ def f():",
-        "⋯ the rest of the file (tab)",
+        "⋯ 7 lines (space)  @@ -10,2 +10,2 @@ def f():",
+        "⋯ the rest of the file (space)",
     ]
     assert _changed(view[0]) == Style()  # the file's own line
     assert palette().band not in {palette().added, palette().removed, palette().unpushed}
@@ -288,7 +288,7 @@ def test_code_in_no_known_language_is_plain():
         "            @@ -1 +1 @@",
         "    1       -a",
         "         1  +b",
-        "            ⋯ the rest of the file (tab)",
+        "            ⋯ the rest of the file (space)",
     ]
 
 
@@ -301,9 +301,9 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
     # hunk, there's the rest of the file.
     assert plain(rows([file], {0}, [])) == [
         "▾ a.py  +1 −1",
-        "            ⋯ 3 lines (tab)" + header,
+        "            ⋯ 3 lines (space)" + header,
         *hunk,
-        "            ⋯ the rest of the file (tab)",
+        "            ⋯ the rest of the file (space)",
     ]
     # Shown: above the header, and below the row after the last hunk.
     source = "l1\nl2\nl3\nx\nY\nl6\n"
@@ -313,9 +313,9 @@ def test_lines_left_out_around_the_hunks_shown_from_the_file():
         "    1    1   l1",
         "    2    2   l2",
         "    3    3   l3",
-        "            ▴ 3 lines (tab)" + header,
+        "            ▴ 3 lines (space)" + header,
         *hunk,
-        "            ▾ 1 more line (tab)",
+        "            ▾ 1 more line (space)",
         "    6    6   l6",
     ]
     assert all(row.line.outside for row in shown if row.line and row.line.new in (1, 2, 3, 6))
@@ -499,3 +499,25 @@ def test_the_files_as_a_tree():
         ("docs/a/b/", None, "docs/a/b"),
         ("  c.md", 5, "docs/a/b/c.md"),
     ]
+
+
+async def test_the_code_wants_its_widest_line_within_limits():
+    from textual.app import App, ComposeResult
+
+    from purr.tui.diffview import CODE_LEAST, CODE_WIDTH, COLUMN_ROOM, DiffView
+
+    class Pane(App):
+        def compose(self) -> ComposeResult:
+            yield DiffView()
+
+    def diff(line: str) -> str:
+        return f"diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+{line}\n"
+
+    async with Pane().run_test(size=(200, 20)) as pilot:
+        view = pilot.app.query_one(DiffView)
+        view.load(parse(diff("y")))  # short: room for comments' boxes all the same
+        assert view.wanted() == CODE_LEAST + COLUMN_ROOM
+        view.load(parse(diff("y" * 90)))  # its numbers, its +, its code, a little room
+        assert view.wanted() == 12 + 1 + 90 + COLUMN_ROOM
+        view.load(parse(diff("y" * 300)))  # too long: it scrolls sideways
+        assert view.wanted() == CODE_WIDTH

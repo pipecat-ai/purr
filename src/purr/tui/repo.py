@@ -466,6 +466,8 @@ class RepoView(PRKeys):
             return False
         if action == "unzoom":
             return self.zoomed
+        if action == "zoom" and self.diff_shown and not self.session.has_focus_within:
+            return False  # the diff: as wide as it needs, the PR's pane beside it
         if action == "unmark":  # esc: the marks go first, then the search, then home
             return bool(self._marked) and not self.diff_shown
         if action == "clear_search":
@@ -663,9 +665,9 @@ class RepoView(PRKeys):
         self.diff.view.focus() if self.diff_shown else self.query_one(PRList).focus()
 
     async def action_diff(self) -> None:
-        """The PR's diff in the list's place, full screen, to read line by line, ask about
-        and comment on: z shows the PR's pane next to it, d or esc closes it, back to where
-        you were. D: the whole diff in your pager."""
+        """The PR's diff in the list's place, to read line by line, ask about and comment
+        on, the PR's conversation beside it (see DiffPane.fit): d or esc closes it, back to
+        where you were. D: the whole diff in your pager."""
         if self.diff_shown:
             self.close_diff()
             return
@@ -676,10 +678,10 @@ class RepoView(PRKeys):
         self._before_diff = self.app.focused  # the list, or the PR's pane
         self._left = "diff"
         self.query_one("#left").display = False
-        self.diff.display, self.session.display = True, False  # zoomed
-        self.diff.add_class("-wide")
+        self.diff.display = self.session.display = True
+        self.diff.fit()
         self.diff.view.focus()
-        self.refresh_bindings()  # esc zooms out
+        self.refresh_bindings()
         self.run_worker(self._show_diff(pr), group="diff-open", exclusive=True)
 
     async def _show_diff(self, pr: PR) -> None:
@@ -711,7 +713,6 @@ class RepoView(PRKeys):
         self._left = "list"
         self.diff.loaded()
         self.diff.display = False
-        self.diff.remove_class("-wide")
         self.session.display = True
         self.query_one("#left").display = True
         back, self._before_diff = self._before_diff, None
@@ -748,8 +749,6 @@ class RepoView(PRKeys):
     @on(DiffPane.Asked)
     def _asked(self, event: DiffPane.Asked) -> None:
         """You asked about lines of the diff: to the PR's prompt, with the lines."""
-        self.session.display = True  # if the diff was zoomed
-        self.diff.remove_class("-wide")
         self.session.ask_about(event.quote)
 
     async def restyle(self) -> None:
@@ -773,6 +772,10 @@ class RepoView(PRKeys):
         what = "in full" if app.full_thinking else "a line per thought"
         self.notify(f"The agent's reasoning: {what}", timeout=2)
 
+    def on_resize(self) -> None:
+        if self.diff_shown:
+            self.diff.fit()  # the diff as wide as it needs, the PR's pane the rest
+
     @property
     def _left_pane(self) -> Widget:
         """What's on the left: the list and the repo chat, or the diff in their place."""
@@ -784,12 +787,9 @@ class RepoView(PRKeys):
         return not self._left_pane.display or not self.session.display
 
     def action_zoom(self) -> None:
-        """Full screen: the diff, from it, or else the PR's pane; and back, the focus where
-        it was before."""
-        if self.diff_shown and not self.session.has_focus_within:
-            self.session.display = not self.session.display
-            self.diff.set_class(not self.session.display, "-wide")  # all the width, zoomed
-        elif self._left_pane.display:  # zooming the PR's pane: from it, or from the list
+        """The PR's pane full screen; and back, the focus where it was before. (Not from the
+        diff: it's as wide as it needs, the PR's pane beside it.)"""
+        if self._left_pane.display:  # zooming the PR's pane: from it, or from the list
             self._zoom_in_on_pr()
         else:  # and back, the focus where it was
             self._left_pane.display = True
@@ -804,9 +804,6 @@ class RepoView(PRKeys):
 
     def _zoom_in_on_pr(self) -> None:
         """The PR's pane, full screen: z or esc comes back, the focus where it was."""
-        if not self.session.display:  # the diff was zoomed: the PR's pane instead
-            self.session.display = True
-            self.diff.remove_class("-wide")
         self._zoomed_from_left = not self.session.has_focus_within
         self._left_pane.display = False
         if self._zoomed_from_left:

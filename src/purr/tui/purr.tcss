@@ -105,10 +105,6 @@
     max-height: 6;
 }
 
-#diff-pane.-wide {  /* zoomed: the PR's pane is away */
-    width: 1fr;
-}
-
 #search {
     height: 3;
     border: round $accent;

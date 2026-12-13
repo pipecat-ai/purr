@@ -81,7 +81,7 @@ class Row:
     file: int  # which file it's in
     line: Line | None = None
     said: Said | None = None
-    gap: Gap | None = None  # lines left out, which tab shows (on a hunk's header, say)
+    gap: Gap | None = None  # lines left out, which space shows (on a hunk's header, say)
 
     def key(self) -> tuple:
         """What it shows, to find it again once the rows change (a comment by its key:
@@ -243,17 +243,17 @@ def _gap_rows(index: int, file: File, gap: Gap, header: Line | None, around: _Ar
 
 
 def _gap_text(gap: Gap, header: Line | None, opened: bool, size: int | None) -> Text:
-    """``⋯ 37 lines (tab)  @@ -398,21 +398,30 @@ class Service:``, what's left out first
+    """``⋯ 37 lines (space)  @@ -398,21 +398,30 @@ class Service:``, what's left out first
     (a long header runs off a narrow pane); after the last hunk, ``⋯ 12 more lines
-    (tab)``, or the rest of the file, until it's read. Shown: ``▴``, ``▾``."""
+    (space)``, or the rest of the file, until it's read. Shown: ``▴``, ``▾``."""
     text = Text(" " * len(INDENT))
     size = size or (gap.last - gap.first + 1 if gap.last else None)
     if not size:
-        text.append("⋯ the rest of the file").append(" (tab)", "dim")
+        text.append("⋯ the rest of the file").append(" (space)", "dim")
     else:
         mark = ("▴" if header else "▾") if opened else "⋯"
         more = "" if header else "more "
-        text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''}").append(" (tab)", "dim")
+        text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''}").append(" (space)", "dim")
     if header:
         text.append("  ").append(header.text.expandtabs(TAB), LINE_STYLES["@@"])
     return text
@@ -289,10 +289,10 @@ INDENT = " " * 12  # under the code, past the line numbers
 
 
 def widest(files: Sequence[File]) -> int:
-    """How wide the files' rows can be: their longest line, numbered (each file's, opened or
-    not), or a comment's box under one."""
+    """How wide the files' lines are: their longest, numbered (each file's, opened or not).
+    (A comment's box takes the width there is: see DiffView._box_width.)"""
     longest = (cell_len(line.text.expandtabs(TAB)) for f in files for line in f.lines)
-    return len(INDENT) + max(BOX_WIDTH, max(longest, default=0))
+    return len(INDENT) + max(longest, default=0)
 
 
 _COLORS = {"you": "yellow", "agent": "magenta", "github": "cyan"}
