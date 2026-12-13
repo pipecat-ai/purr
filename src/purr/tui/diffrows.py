@@ -289,10 +289,10 @@ INDENT = " " * 12  # under the code, past the line numbers
 
 
 def widest(files: Sequence[File]) -> int:
-    """How wide the files' rows can be: their longest line, numbered (each file's, opened or
-    not), or a comment's box under one."""
+    """How wide the files' lines are: their longest, numbered (each file's, opened or not).
+    (A comment's box takes the width there is: see DiffView._box_width.)"""
     longest = (cell_len(line.text.expandtabs(TAB)) for f in files for line in f.lines)
-    return len(INDENT) + max(BOX_WIDTH, max(longest, default=0))
+    return len(INDENT) + max(longest, default=0)
 
 
 _COLORS = {"you": "yellow", "agent": "magenta", "github": "cyan"}

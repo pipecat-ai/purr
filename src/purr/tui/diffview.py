@@ -1,5 +1,5 @@
 """The diff (``d``): a PR's diff in the PR list's place, to read line by line, ask
-about and comment on, next to the PR's conversation. ``z`` makes it full screen;
+about and comment on, next to the PR's conversation (see DiffPane.fit);
 ``esc`` or ``d`` closes it.
 
 Files start as a line each (all of them opened if the diff is short; those with
@@ -28,9 +28,9 @@ hunk's header (or a row after the last hunk): ``tab`` there shows those lines, f
 file as it is in the PR, and hides them again. They can be asked about, not commented
 on: GitHub takes comments only on the diff's lines.
 
-The code is a column as wide as the diff's widest line (and a comment's box), in the
-middle of a view wider than that. With the room (full screen, say), the files are in a
-tree at its left (see purr.tui.filelist): a click goes to one.
+The code is a column as wide as the diff's widest line (80 to 120 columns), in the
+middle of a view wider than that. With the room, the files are in a tree at its left
+(see purr.tui.filelist): a click goes to one.
 """
 
 import asyncio
@@ -52,6 +52,7 @@ from textual.message import Message
 from textual.screen import ModalScreen
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
+from textual.widget import Widget
 from textual.widgets import Label
 
 from purr.diff import File, Gap, Line, gaps, mover, parse
@@ -86,7 +87,7 @@ from purr.tui.diffrows import (
     said,
     widest,
 )
-from purr.tui.filelist import CODE_ROOM, FileList
+from purr.tui.filelist import FileList
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
 from purr.tui.prompt import PromptArea
@@ -506,11 +507,17 @@ class DiffView(ScrollView, can_focus=True):
 
     # -- Drawing ---------------------------------------------------------------------
 
+    def wanted(self) -> int:
+        """The columns the code wants: its widest line and a little room, CODE_LEAST at
+        least (room for comments' boxes) and CODE_WIDTH at most (wider lines scroll
+        sideways)."""
+        widest = max(self._widest, self.virtual_size.width, CODE_LEAST)
+        return min(widest + COLUMN_ROOM, CODE_WIDTH)
+
     def column(self) -> int:
-        """How wide the code is drawn: as its widest line (opened or not, so it doesn't
-        move as files open), and a little room after it; in the middle of a view wider
-        than that. Lines wider than the view scroll sideways, from its left edge."""
-        return min(self.size.width, max(self._widest, self.virtual_size.width) + COLUMN_ROOM)
+        """How wide the code is drawn: as it wants (see wanted), in the middle of a view
+        wider than that. Lines wider than the view scroll sideways, from its left edge."""
+        return min(self.size.width, self.wanted())
 
     def render_line(self, y: int) -> Strip:
         index = self.scroll_offset.y + y
@@ -599,6 +606,8 @@ def _hunk_around(rows: Sequence[Row], index: int) -> tuple[int, int] | None:
 
 # Columns left after the code's widest line, before the view's middle is worked out.
 COLUMN_ROOM = 2
+CODE_LEAST = 80  # the code's columns at least: room for comments' boxes under it
+CODE_WIDTH = 120  # the code's columns at most, beside the PR's conversation
 
 # How much lighter (darker, in a light theme) the rows of the cursor's hunk are.
 HUNK_LIFT = 0.05
@@ -680,6 +689,11 @@ _ELSEWHERE = (
 )
 
 
+CONVERSATION_LEAST = 60  # the PR's conversation, beside the diff: at least this wide
+DIFF_LEAST = 60  # the diff, however little room there is (the CSS's min-width)
+PANE_EDGES = 2  # the diff's border
+
+
 class DiffPane(Vertical):
     """A PR's diff, in place of the PR list (see the module's docstring). It says when
     you ask about lines of it (Asked) and when you close it (Closed); the repo view
@@ -703,7 +717,7 @@ class DiffPane(Vertical):
         Binding("n", "next_change(1)", "Next change", group=_CHANGES),
         Binding("p", "next_change(-1)", "Previous change", group=_CHANGES),
         Binding("escape,d", "close", "Close"),  # selecting, esc unselects: d, then
-        *pane_keys(["zoom", "approve", "merge"]),
+        *pane_keys(["approve", "merge"]),
         Binding("shift+tab", "repo('switch_pane')", "Review", key_display="⇧tab"),
     ]
 
@@ -725,23 +739,29 @@ class DiffPane(Vertical):
             yield FileList(id="diff-files")
             yield DiffView(id="diff")
 
-    # -- The list of files, at the left when there's room -----------------------------
+    # -- Its width, and the list of files at its left -----------------------------------
 
-    def on_resize(self) -> None:
-        self._fit_list()
-
-    def _fit_list(self) -> None:
-        """The list shown when the pane's wide enough for it and the code, with files to
-        list (not while the diff's on its way)."""
-        files = self.query_one(FileList)
-        width = files.styles.width.value if files.styles.width else 0
-        files.display = self.size.width >= width + CODE_ROOM and len(self.view.files) > 1
+    def fit(self) -> None:
+        """As wide as the code wants (see DiffView.wanted), and the list of files at its
+        left (with two files or more), the PR's conversation keeping CONVERSATION_LEAST
+        columns beside it. Short of
+        that, the list goes first (n and p still go through the files), then the code
+        narrows: its lines scroll sideways."""
+        files, view = self.query_one(FileList), self.view
+        room = cast(Widget, self.parent).size.width - CONVERSATION_LEAST
+        code = PANE_EDGES + view.styles.scrollbar_size_vertical + view.wanted()
+        several = len(view.files) > 2  # the conversation, and two files at least
+        listed = files.styles.width.value if files.styles.width and several else 0
+        files.display = bool(listed) and code + listed <= room
+        width = int(max(min(code + listed * files.display, room), DIFF_LEAST))
+        if self.styles.width is None or self.styles.width.value != width:
+            self.styles.width = width
 
     @on(DiffView.Placed)
     def _placed(self, event: DiffView.Placed) -> None:
         view, here = self.view, self.view.current()
         self.query_one(FileList).sync(view.files, view.comments, here.file if here else 0)
-        self._fit_list()
+        self.fit()
 
     @on(FileList.OptionSelected, "#diff-files")
     def _to_file(self, event: FileList.OptionSelected) -> None:

@@ -2544,10 +2544,10 @@ async def test_esc_zooms_out_first_and_closes_the_diff(tmp_path):
         await until(pilot, lambda: "Zoom out" in footer(app))  # drawn a moment later
         await pilot.press("escape")
         assert not repo.zoomed and focused(app) == "prs" and in_repo(app)
-        # The diff opens zoomed: esc closes it, back to the list and the PR's pane.
+        # The diff opens beside the PR's pane: esc closes it, back to the list.
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown)
-        assert repo.zoomed and not repo.session.display
+        assert not repo.zoomed and repo.session.display
         await pilot.press("escape")
         assert not repo.diff_shown and not repo.zoomed and repo.session.display
         assert focused(app) == "prs"
@@ -2559,20 +2559,23 @@ async def test_esc_zooms_out_first_and_closes_the_diff(tmp_path):
         await pilot.press("escape")
         assert not repo.diff_shown and not repo.zoomed and focused(app) == "transcript"
         await pilot.press("tab")
-        # z zooms it out and in again; d closes it, zoomed or not, back to both panes.
+        # z does nothing in the diff (it's as wide as it needs); from the PR's pane, it
+        # zooms that, and back. d closes the diff, back to the list.
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown)
         await pilot.press("z")
-        assert not repo.zoomed and repo.session.display
-        await pilot.press("z")
-        assert repo.zoomed and not repo.session.display
+        assert not repo.zoomed and repo.session.display and repo.diff.display
+        await pilot.press("shift+tab", "z")
+        assert repo.zoomed and not repo.diff.display
+        await pilot.press("z", "tab")
+        assert not repo.zoomed and repo.diff.display and focused(app) == "diff"
         await pilot.press("d")
         assert not repo.diff_shown and repo.session.display and focused(app) == "prs"
         await pilot.press("escape")
         await until(pilot, lambda: home(app))
 
 
-async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_path):
+async def test_the_diff_takes_what_it_needs_beside_the_prs_pane(tmp_path):
     from purr.models import PRRef
     from purr.tui.filelist import FileList
 
@@ -2601,12 +2604,14 @@ async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_pat
 
         assert shown() == ["▾ src/", "a.py", "b.py", "▾ tests/", "c.py"]
 
-        # The code in the middle of what the list leaves: blank on both sides of it.
-        column, width = view.column(), view.size.width
-        assert column < width
-        drawn = "".join(segment.text for segment in view.render_line(0))
-        left = (width - column) // 2
-        assert drawn[:left].strip() == "" and drawn[left:].startswith("▸ Conversation")
+        # The list and the code as wide as they need (short lines: CODE_LEAST), the PR's
+        # pane beside them the rest.
+        repo = app.main.repo
+        # (Room for a scrollbar, before there's one: the code doesn't move when it comes.)
+        assert view.wanted() == view.column() == 82
+        outer = diff.outer_size.width
+        assert outer == files.outer_size.width + 82 + 2 + 2  # its border, a scrollbar
+        assert repo.session.display and repo.session.outer_size.width == repo.size.width - outer
 
         # A click on a file: opened, its line at the top, the cursor on it.
         await until(pilot, lambda: files.region.height > 0)  # laid out, to click on
@@ -2628,10 +2633,14 @@ async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_pat
         await pilot.click("#diff-files", offset=(2, 0))
         assert files.highlighted == 2
 
-        # Narrower: no room for the list; the code as wide as it was, in the middle.
-        await pilot.resize_terminal(130, 45)
+        # Narrower: the PR's pane keeps 60 columns. The list goes first, then the code
+        # narrows.
+        await pilot.resize_terminal(150, 45)
         await until(pilot, lambda: not files.display)
-        assert view.column() == column < view.size.width
+        assert view.column() == 82 and repo.session.outer_size.width >= 60
+        await pilot.resize_terminal(130, 45)
+        await until(pilot, lambda: view.column() < 82)
+        assert repo.session.outer_size.width == 60
 
 
 async def test_n_and_p_go_from_change_to_change(tmp_path):
@@ -2859,8 +2868,8 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         await until(pilot, lambda: "[a] request changes" in decision(app))  # reviewed
         await app.bus.request(DismissAction(action_id=(await pending(app, ref))[0].id))
 
-        # d: the diff, in the list's place and full screen, to read line by line (z shows
-        # the PR's pane next to it). Its files start shut too.
+        # d: the diff, in the list's place, to read line by line, the PR's pane beside
+        # it. Its files start shut too.
         github.threads = [
             {"id": "T1", "path": "README.md", "line": 1, "side": "RIGHT", "resolved": False,
              "comments": [{"author": "carol", "body": "Say why"}]},
@@ -2870,9 +2879,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         repo = app.main.repo
         await pilot.press("d")
         await until(pilot, lambda: repo.diff_shown and focused(app) == "diff")
-        assert not repo.query_one("#left").display and not repo.session.display
-        await pilot.press("z")
-        assert repo.session.display and focused(app) == "diff"
+        assert not repo.query_one("#left").display and repo.session.display
         view = repo.query_one(DiffView)
         # The PR's review threads on GitHub come in a box under their line (their file
         # opens); tab shuts one to a line, and opens it again.
@@ -2919,14 +2926,6 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         await pilot.press("down", "ctrl+n", "ctrl+n", "ctrl+p", "down")  # ctrl+n/p as ↓/↑
         assert view.current().line.target() == (1, "RIGHT")  # @@, -    pass, +    self.lock
         assert focused(app) == "diff"  # not the switcher, nor news
-
-        # z: the diff full screen, and back.
-        await pilot.press("z")
-        await pilot.pause()
-        assert not repo.session.display and repo.diff.size.width > 130  # all the width
-        await pilot.press("z")
-        await pilot.pause()
-        assert repo.session.display and repo.diff.size.width < 100
 
         # Select (shift+↑/↓, or ctrl+space and moving) and enter: ask the agent about
         # those lines, in the PR's conversation, next to them.
@@ -3036,9 +3035,9 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         assert await app.purr.store.draft_comments(ref) == []
 
 
-async def test_the_prs_pane_fills_its_width_after_the_diff_had_the_screen(tmp_path):
-    # Hidden behind the diff, the PR's pane has no width: what's written to it meanwhile
-    # (its details arriving, the agent at work) is written again when it shows.
+async def test_the_prs_pane_fills_the_width_the_diff_leaves(tmp_path):
+    # Beside the diff, the PR's pane is as wide as the diff leaves it (wider than beside
+    # the list, here), and back; what's in it stays readable (its text 80 columns wide).
     from purr.tui.transcript import Transcript
 
     app, github = make_app(tmp_path)
@@ -3056,15 +3055,14 @@ async def test_the_prs_pane_fills_its_width_after_the_diff_had_the_screen(tmp_pa
         def widest() -> int:
             return max(line.cell_length for line in log.lines)
 
-        assert widest() > 78
+        beside_the_list = log.scrollable_content_region.width
+        assert 78 < widest() <= beside_the_list
         await pilot.press("d")
-        await until(pilot, lambda: repo.diff_shown and not repo.session.display)
-        await until(pilot, lambda: not log.scrollable_content_region.width)  # laid out so
-        await repo.session.details_changed()  # its overview, written again meanwhile
-        assert widest() <= 20  # wrapped for the pane's least width
+        await until(pilot, lambda: log.scrollable_content_region.width > beside_the_list)
+        assert widest() > 78
         await pilot.press("escape")  # closed: the list and the PR's pane
-        await until(pilot, lambda: repo.session.display and not repo.diff_shown)
-        await until(pilot, lambda: widest() > 78)
+        await until(pilot, lambda: log.scrollable_content_region.width == beside_the_list)
+        assert not repo.diff_shown and 78 < widest() <= beside_the_list
 
 
 async def test_a_reload_the_store_answers_after_quitting_draws_nothing(tmp_path):

@@ -1,4 +1,4 @@
-"""The diff's files, in a tree at its left when it has the room (full screen, say), as
+"""The diff's files, in a tree at its left when it has the room (a wide terminal), as
 GitHub's diff has: each folder once, what's in it under it, a level in (a folder with
 only a folder in it is named with it: ``src/purr/tui/``), in the diff's order. A click
 on a folder shuts it, and again opens it. Each file
@@ -23,7 +23,6 @@ from purr.tui.diffrows import Said
 from purr.tui.theme import palette
 
 LIST_WIDTH = (28, 60)  # the list's columns, its border's included: at least, at most
-CODE_ROOM = 110  # the diff shows the list only if the code keeps this many columns
 INDENT = "  "  # a level in the tree
 _EDGES = 2  # the list's border and its padding
 

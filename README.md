@@ -177,11 +177,10 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `r` | Reply to a comment |
 | `x` | Delete your comment, or drop one of the agent's |
 | `a` / `m` | Accept what the box says / merge, as in the PR's pane |
-| `z` | Full screen, or the conversation next to it |
 | `shift+tab` | Go to the conversation |
 | `d` / `esc` | Close the diff, back to where you were (`esc` lets a selection go first) |
 
-When the diff has room (full screen, in a wide terminal), its files are in a tree on the left, by folder, as on GitHub, and the code sits in the middle of what's left. Click a file to go to its start, or a folder to fold it.
+The diff opens next to the conversation, so you can read the code and talk about it side by side. It takes the width its code needs (at most 120 columns), with its files in a tree on the left, by folder, as on GitHub; the conversation gets the rest. On a narrower terminal the tree goes first, then the code narrows. Click a file to go to its start, or a folder to fold it.
 
 The mouse works too: scroll anything, click a PR to select it, and click a line in the diff (`shift`+click selects).
 

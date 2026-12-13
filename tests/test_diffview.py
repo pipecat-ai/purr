@@ -499,3 +499,25 @@ def test_the_files_as_a_tree():
         ("docs/a/b/", None, "docs/a/b"),
         ("  c.md", 5, "docs/a/b/c.md"),
     ]
+
+
+async def test_the_code_wants_its_widest_line_within_limits():
+    from textual.app import App, ComposeResult
+
+    from purr.tui.diffview import CODE_LEAST, CODE_WIDTH, COLUMN_ROOM, DiffView
+
+    class Pane(App):
+        def compose(self) -> ComposeResult:
+            yield DiffView()
+
+    def diff(line: str) -> str:
+        return f"diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+{line}\n"
+
+    async with Pane().run_test(size=(200, 20)) as pilot:
+        view = pilot.app.query_one(DiffView)
+        view.load(parse(diff("y")))  # short: room for comments' boxes all the same
+        assert view.wanted() == CODE_LEAST + COLUMN_ROOM
+        view.load(parse(diff("y" * 90)))  # its numbers, its +, its code, a little room
+        assert view.wanted() == 12 + 1 + 90 + COLUMN_ROOM
+        view.load(parse(diff("y" * 300)))  # too long: it scrolls sideways
+        assert view.wanted() == CODE_WIDTH
