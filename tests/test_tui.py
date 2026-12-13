@@ -2582,7 +2582,7 @@ async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_pat
     lines = "".join(f"+line {i}\n" for i in range(40))
     github.diffs[ref] = "".join(
         f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -0,0 +1,40 @@\n{lines}"
-        for p in ("src/a.py", "src/b.py", "src/c.py")
+        for p in ("src/a.py", "src/b.py", "tests/c.py")
     )  # long: its files start shut
     async with app.run_test(size=(200, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
@@ -2592,8 +2592,11 @@ async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_pat
         await pilot.press("d")
         diff = app.main.repo.diff
         view, files = diff.view, diff.query_one(FileList)
-        await until(pilot, lambda: files.option_count == 3 and files.display)
-        assert "src/b.py" in str(files.get_option_at_index(1).prompt.file.path)
+        await until(pilot, lambda: files.option_count == 5 and files.display)
+        # A tree: each folder once, its files under it.
+        options = [files.get_option_at_index(i) for i in range(5)]
+        shown = [o.prompt.plain if o.disabled else "  " + o.prompt.name for o in options]
+        assert shown == ["src/", "  a.py", "  b.py", "tests/", "  c.py"]
 
         # The code in the middle of what the list leaves: blank on both sides of it.
         column, width = view.column(), view.size.width
@@ -2604,17 +2607,19 @@ async def test_the_full_screen_diff_lists_its_files_and_centers_the_code(tmp_pat
 
         # A click on a file: opened, its line at the top, the cursor on it.
         await until(pilot, lambda: files.region.height > 0)  # laid out, to click on
-        await pilot.click("#diff-files", offset=(2, 2))
-        c = next(i for i, row in enumerate(view._rows) if "src/c.py" in row.text.plain)
+        await pilot.click("#diff-files", offset=(2, 0))  # a folder: nothing
+        assert view.cursor == 0
+        await pilot.click("#diff-files", offset=(4, 4))
+        c = next(i for i, row in enumerate(view._rows) if "tests/c.py" in row.text.plain)
         assert view.cursor == c and 3 in view.opened and focused(app) == "diff"
         await until(pilot, lambda: view.scroll_y == c)
-        assert files.highlighted == 2
+        assert files.highlighted == 4
         # The list follows the cursor, as n and p move it.
         await pilot.press("p")
-        await until(pilot, lambda: files.highlighted == 1)
+        await until(pilot, lambda: files.highlighted == 2)
 
         # Narrower: no room for the list; the code as wide as it was, in the middle.
-        await pilot.resize_terminal(140, 45)
+        await pilot.resize_terminal(130, 45)
         await until(pilot, lambda: not files.display)
         assert view.column() == column < view.size.width
 

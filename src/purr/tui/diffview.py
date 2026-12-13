@@ -29,8 +29,8 @@ file as it is in the PR, and hides them again. They can be asked about, not comm
 on: GitHub takes comments only on the diff's lines.
 
 The code is a column as wide as the diff's widest line (and a comment's box), in the
-middle of a view wider than that. With the room (full screen, say), the files are listed
-at its left (see purr.tui.filelist): a click goes to one.
+middle of a view wider than that. With the room (full screen, say), the files are in a
+tree at its left (see purr.tui.filelist): a click goes to one.
 """
 
 import asyncio
@@ -86,7 +86,7 @@ from purr.tui.diffrows import (
     said,
     widest,
 )
-from purr.tui.filelist import LIST_FROM, FileList
+from purr.tui.filelist import CODE_ROOM, FileList
 from purr.tui.keyhelp import KEYS
 from purr.tui.keys import pane_keys
 from purr.tui.prompt import PromptArea
@@ -734,7 +734,8 @@ class DiffPane(Vertical):
         """The list shown when the pane's wide enough for it and the code, with files to
         list (not while the diff's on its way)."""
         files = self.query_one(FileList)
-        files.display = self.size.width >= LIST_FROM and len(self.view.files) > 1
+        width = files.styles.width.value if files.styles.width else 0
+        files.display = self.size.width >= width + CODE_ROOM and len(self.view.files) > 1
 
     @on(DiffView.Placed)
     def _placed(self, event: DiffView.Placed) -> None:
