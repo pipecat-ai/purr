@@ -674,7 +674,7 @@ class RepoView(PRKeys):
         pr = self.selected_pr()
         if not pr:
             return
-        self.diff.loading(pr)  # at once, a line moving till the diff's in
+        self.diff.getting(pr)  # at once, a line moving till the diff's in
         self._before_diff = self.app.focused  # the list, or the PR's pane
         self._left = "diff"
         self.query_one("#left").display = False

@@ -2663,6 +2663,9 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
         await pilot.press("d")
         view = app.main.repo.diff.view
         await until(pilot, lambda: len(view._rows) > 5)  # a short diff: its files open
+        # The mouse stays a pointer over it: Textual makes it a spinner while loading.
+        await pilot.hover(view)
+        assert not app.main.repo.diff.loading and app.screen._pointer_shape == "default"
 
         def here() -> str:
             return view.current().text.plain.strip()
