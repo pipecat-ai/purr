@@ -837,9 +837,10 @@ class DiffPane(Vertical):
     def view(self) -> DiffView:
         return self.query_one(DiffView)
 
-    def loading(self, pr: PR) -> None:
+    def getting(self, pr: PR) -> None:
         """The PR's diff on its way: the pane at once, empty, a line moving till it's in
-        (a rebase fetches the base first; a diff git can't make comes from GitHub)."""
+        (a rebase fetches the base first; a diff git can't make comes from GitHub). Not
+        called loading: that's Textual's, and anything there makes the mouse a spinner."""
         self.pr, self._diff, self._threads, self._only = pr, PRDiff(diff=""), [], False
         self._files = ()
         self.border_title = f"Diff #{pr.number}"
