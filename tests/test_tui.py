@@ -2675,7 +2675,7 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
         assert [stop.split("  ")[0] for stop in stops] == [
             "▾ a.py", "⋯ 9 lines (space)", "⋯ 28 lines (space)", "▾ b.py", "@@ -1 +1 @@"
         ]  # fmt: skip
-        assert "Changes" in footer(app)
+        assert {"Changes", "Open/close", "Conversation"} <= footer(app)
         await pilot.press("p", "p")
         assert here().startswith("⋯ 28 lines")
         # A shut file's hunks aren't stops.

@@ -718,7 +718,7 @@ class DiffPane(Vertical):
         Binding("p", "next_change(-1)", "Previous change", group=_CHANGES),
         Binding("escape,d", "close", "Close"),  # selecting, esc unselects: d, then
         *pane_keys(["approve", "merge"]),
-        *pane_keys(["switch_pane"], switch_pane="Review"),  # tab or shift+tab: the PR's pane
+        *pane_keys(["switch_pane"], switch_pane="Conversation"),  # tab or shift+tab: the PR's pane
     ]
 
     def __init__(self, **kwargs):
