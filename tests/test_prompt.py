@@ -2,6 +2,7 @@
 
 from textual.app import App, ComposeResult
 
+from purr.tui.editing import EmacsInput
 from purr.tui.prompt import PromptArea
 
 
@@ -38,6 +39,113 @@ async def test_emacs_keys_move_kill_and_yank():
         assert box.cursor_location == (0, 8)
         await pilot.press("alt+less_than_sign")
         assert box.cursor_location == (0, 0)
+
+
+class OneLine(App):
+    def compose(self) -> ComposeResult:
+        yield EmacsInput(id="line")
+
+
+async def test_alt_d_deletes_a_word_forward_in_a_one_line_box():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two  three", "home")
+        await pilot.press("alt+d")  # to the end of the word, as in Emacs
+        assert line.value == " two  three"
+        await pilot.press("alt+d")  # the blanks before the next, too
+        assert line.value == "  three"
+        await pilot.press("alt+d", "alt+d")  # nothing left: nothing happens
+        assert line.value == ""
+
+
+async def test_a_one_line_box_kills_and_yanks_as_emacs_does():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two three", "home", "alt+d", "end", "ctrl+y")
+        assert line.value == " two threeone"  # alt+d's word, yanked at the end
+        await pilot.press("ctrl+w", "home", "ctrl+y")  # a word back
+        assert line.value == "threeone two "
+        await pilot.press("alt+backspace")  # the same, as in Emacs (Textual's: forward)
+        assert line.value == " two "  # the cursor was after what it yanked
+        await pilot.press("home", "right", "ctrl+k", "ctrl+y", "ctrl+y")  # to the end
+        assert line.value == " two two "  # and ctrl+y yanks it again
+        await pilot.press("left", "ctrl+u", "end", "ctrl+y")  # to the start
+        assert line.value == "  two two"
+        await pilot.press("shift+home", "ctrl+w")  # what's selected
+        assert line.value == ""
+        await pilot.press("ctrl+y")
+        assert line.value == "  two two"
+
+
+async def test_kills_in_a_row_are_one():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        await pilot.press(*"one two three", "alt+backspace", "alt+backspace", "ctrl+y")
+        assert line.value == "one two three"  # killed back: each in front of the last
+        await pilot.press("home", "alt+d", "alt+d", "end", "ctrl+y")
+        assert line.value == " threeone two"  # and forward: each after
+        await pilot.press("home", "alt+d", "right", "alt+d", "end", "ctrl+y")
+        assert line.value == " two"  # a move between: two kills, the newest yanked
+
+    # The same in the prompt: ctrl+k twice, the line and its break.
+    app = OneBox()
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptArea)
+        box.focus()
+        box.set_text("first\nsecond")
+        box.move_cursor((0, 0))
+        await pilot.press("ctrl+k", "ctrl+k", "ctrl+e", "ctrl+y")
+        assert box.text == "secondfirst\n"
+
+
+async def test_alt_y_after_a_yank_goes_back_through_the_kills():
+    app = OneLine()
+    async with app.run_test() as pilot:
+        line = app.query_one(EmacsInput)
+        line.focus()
+        # three, two and one killed apart (a move between), the newest last.
+        await pilot.press(*"one two three", "alt+backspace", "left", "alt+backspace")
+        await pilot.press("left", "alt+backspace", "end")
+        assert line.value == "  "
+        await pilot.press("ctrl+y")
+        assert line.value == "  one"
+        await pilot.press("alt+y")
+        assert line.value == "  two"
+        await pilot.press("alt+y", "alt+y")  # further back, then round to the newest
+        assert line.value == "  one"
+        await pilot.press("alt+y", "ctrl+y")  # ctrl+y yanks from where alt+y got to
+        assert line.value == "  twotwo"
+        await pilot.press("space", "alt+y")  # not right after a yank: nothing
+        assert line.value == "  twotwo "
+
+
+class TwoBoxes(App):
+    ENABLE_COMMAND_PALETTE = False
+
+    def compose(self) -> ComposeResult:
+        yield PromptArea(id="box")
+        yield EmacsInput(id="line")
+
+
+async def test_what_one_box_kills_another_yanks():
+    app = TwoBoxes()
+    async with app.run_test() as pilot:
+        box, line = app.query_one(PromptArea), app.query_one(EmacsInput)
+        box.focus()
+        await pilot.press(*"fix the bus", "alt+backspace")
+        line.focus()
+        await pilot.press("ctrl+y")  # the prompt's kill, in the search
+        assert (box.text, line.value) == ("fix the ", "bus")
+        await pilot.press("home", "ctrl+k")
+        box.focus()
+        await pilot.press("ctrl+a", "ctrl+y")  # and the search's, in the prompt
+        assert (box.text, line.value) == ("busfix the ", "")
 
 
 async def test_ctrl_p_and_n_go_through_what_you_asked():

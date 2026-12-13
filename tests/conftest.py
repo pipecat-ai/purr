@@ -38,6 +38,14 @@ def no_real_config(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def nothing_killed(monkeypatch):
+    """The kill ring empty: shared by every box, it would carry over from a test."""
+    import purr.tui.editing
+
+    monkeypatch.setattr(purr.tui.editing, "KILLS", purr.tui.editing.KillRing())
+
+
+@pytest.fixture(autouse=True)
 def opened(monkeypatch) -> list[str]:
     """The pages Purr opened in your browser, as it would have."""
     import purr.tui.browser

@@ -18,6 +18,7 @@ from textual.widgets.option_list import Option
 from purr.jobs import PurrError
 from purr.messages import WatchRepo
 from purr.review.skills import Skill
+from purr.tui.editing import EmacsInput
 from purr.tui.theme import palette
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ class AddRepoScreen(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label("[b]Watch a repo[/b]")
-            yield Input(value=self._repo, placeholder="owner/name or GitHub URL")
+            yield EmacsInput(value=self._repo, placeholder="owner/name or GitHub URL")
             yield Static(id="error")
             yield Label("enter add · esc cancel", classes="hint")
 
