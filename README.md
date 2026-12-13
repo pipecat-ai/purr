@@ -181,7 +181,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 | `shift+tab` | Go to the conversation |
 | `d` / `esc` | Close the diff, back to where you were (`esc` lets a selection go first) |
 
-When the diff has room (full screen, in a wide terminal), its files are in a tree on the left, by folder, as on GitHub, and the code sits in the middle of what's left. Click a file to go to its start.
+When the diff has room (full screen, in a wide terminal), its files are in a tree on the left, by folder, as on GitHub, and the code sits in the middle of what's left. Click a file to go to its start, or a folder to fold it.
 
 The mouse works too: scroll anything, click a PR to select it, and click a line in the diff (`shift`+click selects).
 
