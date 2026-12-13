@@ -476,3 +476,26 @@ def test_comments_go_where_github_has_the_lines():
     assert pane._on_github(quote) is None
     pane._diff = PRDiff(diff="")  # all on GitHub: as it is
     assert pane._on_github(quote) is quote
+
+
+def test_the_files_as_a_tree():
+    from purr.tui.filelist import tree
+
+    paths = ["README.md", "src/purr/tui/diffview.py", "src/purr/tui/filelist.py"]
+    paths += ["src/purr/app.py", "tests/test_tui.py", "docs/a/b/c.md"]
+    rows = [
+        ("  " * depth + name + ("/" if index is None else ""), index)
+        for depth, name, index in tree(list(enumerate(paths)))
+    ]
+    assert rows == [
+        ("README.md", 0),
+        ("src/purr/", None),  # one folder in another: one row
+        ("  tui/", None),
+        ("    diffview.py", 1),
+        ("    filelist.py", 2),
+        ("  app.py", 3),
+        ("tests/", None),
+        ("  test_tui.py", 4),
+        ("docs/a/b/", None),
+        ("  c.md", 5),
+    ]
