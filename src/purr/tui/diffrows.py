@@ -3,6 +3,7 @@ and in their language's colors, a row for each stretch the diff leaves out aroun
 hunks, and what's said on each line, in a box (see purr.tui.boxes).
 """
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -82,20 +83,26 @@ class Row:
     line: Line | None = None
     said: Said | None = None
     gap: Gap | None = None  # lines left out, which space shows (on a hunk's header, say)
+    step: int = 0  # which of them: STEP more down (1), up (-1), or all that's left (0)
 
     def key(self) -> tuple:
         """What it shows, to find it again once the rows change (a comment by its key:
         rewriting it doesn't make it another)."""
         said = self.said.key if self.said else None
-        return (self.kind, self.file, self.line, said, self.gap.at if self.gap else None)
+        gap = (self.gap.at, self.step) if self.gap else None
+        return (self.kind, self.file, self.line, said, gap)
 
 
 class _Around(NamedTuple):
-    """A file's gaps, as shown: those opened (by where they are), and the file as it is in
-    the PR, once read (None until then)."""
+    """A file's gaps, as shown: how many of their lines, from the top and from the bottom
+    (by where they are), and the file as it is in the PR, once read (None until then)."""
 
-    opened: frozenset[int]
+    shown: Mapping[int, tuple[int, int]]
     source: str | None
+
+
+STEP = 20  # lines a gap's ▾ or ▴ shows more of, as on GitHub
+WHOLE = sys.maxsize  # shown from the top: all of a gap's lines (e)
 
 
 def said(
@@ -168,19 +175,20 @@ def rows(
     shut: set[str] = frozenset(),
     width: int = BOX_WIDTH,
     *,
-    revealed: set[tuple[int, int]] = frozenset(),
+    revealed: Mapping[tuple[int, int], tuple[int, int]] | None = None,
     sources: Mapping[str, str] | None = None,
 ) -> list[Row]:
     """The view's lines: each file's, then, if it's opened, its lines and their comments
-    (those in ``shut`` as a line each; the others in boxes ``width`` wide), and a row for
-    each gap around its hunks, with its lines if it's in ``revealed`` (as (file, where the
-    gap is)), from ``sources`` (the files as they are in the PR, by path)."""
+    (those in ``shut`` as a line each; the others in boxes ``width`` wide), and the rows of
+    each gap around its hunks, with as many of its lines as ``revealed`` says (by (file,
+    where the gap is): how many from its top, and from its bottom), from ``sources`` (the
+    files as they are in the PR, by path)."""
     out: list[Row] = []
     for index, file in enumerate(files):
         on_file = [c for c in comments if c.path == file.path]
         out.append(Row("file", _file_text(file, index in opened, on_file), index))
         if index in opened:
-            shown = frozenset(at for i, at in revealed if i == index)
+            shown = {at: n for (i, at), n in (revealed or {}).items() if i == index}
             around = _Around(shown, (sources or {}).get(file.path))
             out += _file_rows(index, file, on_file, shut, width, around)
     return out
@@ -212,8 +220,8 @@ def _file_rows(
     for comment in comments:
         under.setdefault((comment.line, comment.side), []).append(comment)
     for at, line in enumerate(file.lines):
-        if gap := left_out.get(at):  # its header: the gap's row, its lines above it
-            out += _gap_rows(index, file, gap, line, around)
+        if gap := left_out.get(at):  # its header: the gap's rows, with it
+            out += _gap_rows(index, file, gap, Row("line", numbered[at], index, line), around)
         else:
             out.append(Row("line", numbered[at], index, line))
         for comment in under.get(line.target(), ()):
@@ -226,34 +234,65 @@ def _file_rows(
     return out
 
 
-def _gap_rows(index: int, file: File, gap: Gap, header: Line | None, around: _Around) -> list[Row]:
-    """A gap's row, and its lines if it's opened: above a hunk's header, or below the row
-    after the last hunk. Once the file's read, nothing after a last hunk that ends it."""
+def _gap_rows(index: int, file: File, gap: Gap, header: Row | None, around: _Around) -> list[Row]:
+    """A gap's rows (see _expanders), and its lines shown: from its top, above them; from
+    its bottom, under them. With all of them shown, its hunk's header (``header``) is a
+    line again. Once the file's read, nothing after a last hunk that ends it."""
     source = around.source.splitlines() if around.source is not None else None
-    lines = gap.lines(source) if source is not None else []
-    if source is not None and not lines:
+    size = gap.size_in(source) if source is not None else gap.size
+    if size == 0 and source is not None:
         return []  # the last hunk is the end of the file
-    opened = gap.at in around.opened and bool(lines)
-    row = Row("gap", _gap_text(gap, header, opened, len(lines) or None), index, header, gap=gap)
-    if not opened:
-        return [row]
-    words = colored_source(file.path, around.source or "", palette().code)
-    shown = [Row("line", _numbered(line, words[line.new - 1]), index, line) for line in lines]
-    return [*shown, row] if header else [row, *shown]
+    down, up = around.shown.get(gap.at, (0, 0)) if source is not None else (0, 0)
+    if size is not None:
+        down = min(down, size)
+        up = min(up, size - down)
+    top = _gap_lines(index, file, gap, around.source, 0, down)
+    bottom = _gap_lines(index, file, gap, around.source, size - up, None) if up else []
+    if size is not None and down + up == size:
+        return [*top, *bottom, *([header] if header else [])]
+    left = None if size is None else size - down - up
+    return [*top, *_expanders(index, gap, header.line if header else None, left), *bottom]
 
 
-def _gap_text(gap: Gap, header: Line | None, opened: bool, size: int | None) -> Text:
-    """``⋯ 37 lines (space)  @@ -398,21 +398,30 @@ class Service:``, what's left out first
-    (a long header runs off a narrow pane); after the last hunk, ``⋯ 12 more lines
-    (space)``, or the rest of the file, until it's read. Shown: ``▴``, ``▾``."""
+def _gap_lines(
+    index: int, file: File, gap: Gap, source: str | None, start: int, end: int | None
+) -> list[Row]:
+    """A gap's lines shown, from its ``start``-th to before its ``end``-th."""
+    if source is None or start == end:
+        return []
+    words = colored_source(file.path, source, palette().code)
+    lines = gap.lines(source.splitlines(), start, end)
+    return [Row("line", _numbered(line, words[line.new - 1]), index, line) for line in lines]
+
+
+def _expanders(index: int, gap: Gap, header: Line | None, left: int | None) -> list[Row]:
+    """A gap's rows, as on GitHub: ``▾`` for STEP more lines down from above it, ``▴`` for
+    STEP more up from the hunk under it (with its header). One for all that's left, once
+    that's STEP at most; at the top of the file, only ``▴``; after the last hunk, ``▾``."""
+
+    def row(step: int) -> Row:
+        line = header if step <= 0 else None
+        return Row("gap", _gap_text(line, step, left), index, line, gap=gap, step=step)
+
+    if left is not None and left <= STEP:
+        return [row(0)]
+    if header is None:
+        return [row(1)]
+    return [row(-1)] if gap.first == 1 else [row(1), row(-1)]
+
+
+def _gap_text(header: Line | None, step: int, left: int | None) -> Text:
+    """``▴ 20 of 397 lines (space)  @@ -398,21 +398,30 @@ class Service:``, what's left
+    out first (a long header runs off a narrow pane); ``⋯ 12 lines (space)`` for all of
+    them; after the last hunk, until the file's read, ``▾ more of the file (space)``."""
     text = Text(" " * len(INDENT))
-    size = size or (gap.last - gap.first + 1 if gap.last else None)
-    if not size:
-        text.append("⋯ the rest of the file").append(" (space)", "dim")
+    if left is None:
+        text.append("▾ more of the file")
+    elif step == 0:
+        text.append(f"⋯ {left} line{'s' if left != 1 else ''}")
     else:
-        mark = ("▴" if header else "▾") if opened else "⋯"
-        more = "" if header else "more "
-        text.append(f"{mark} {size} {more}line{'s' if size != 1 else ''}").append(" (space)", "dim")
+        text.append(f"{'▾' if step > 0 else '▴'} {STEP} of {left} lines")
+    text.append(" (space)", "dim")
     if header:
         text.append("  ").append(header.text.expandtabs(TAB), LINE_STYLES["@@"])
     return text

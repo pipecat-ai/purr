@@ -23,10 +23,12 @@ Where a hunk starts, and the lines left out, a band across the row (grey, a litt
 toward the text) shows them at a glance. The hunk the cursor's in is a little lighter
 (darker, in a light theme), to the end. The rows are laid out in purr.tui.diffrows.
 
-What the diff leaves out around its hunks (see purr.diff.gaps) is a row each, the
-hunk's header (or a row after the last hunk): ``space`` there shows those lines, from the
-file as it is in the PR, and hides them again. They can be asked about, not commented
-on: GitHub takes comments only on the diff's lines.
+What the diff leaves out around its hunks (see purr.diff.gaps) has rows, as on GitHub
+(see purr.tui.diffrows._expanders): ``space`` on ``▾`` shows 20 more of those lines down
+from the hunk above, on ``▴`` (the next hunk's header) 20 more up from it, and on a row
+for the last 20 or fewer, all of them, from the file as it is in the PR. ``e`` shows them
+all, and hides them again. They can be asked about, not commented on: GitHub takes
+comments only on the diff's lines.
 
 The code is a column as wide as the diff's widest line (80 to 120 columns), in the
 middle of a view wider than that. With the room, the files are in a tree at its left
@@ -81,6 +83,8 @@ from purr.tui.dialogs import ConfirmScreen
 from purr.tui.diffrows import (
     CONVERSATION,
     INDENT,
+    STEP,
+    WHOLE,
     Row,
     Said,
     first_opened,
@@ -140,12 +144,12 @@ class DiffView(ScrollView, can_focus=True):
 
     class NeedsFiles(Message):
         """Gaps' lines are wanted, and they come from the files as they are in the PR: read
-        them (into ``sources``), then :meth:`reveal` the one gap ``at`` (the first file's),
-        or, with none, :meth:`reveal_all`."""
+        them (into ``sources``), then :meth:`reveal` more of the one gap ``at`` (the first
+        file's, ``step`` as its row's), or, with none, :meth:`reveal_all`."""
 
-        def __init__(self, files: Sequence[int], at: int | None = None):
+        def __init__(self, files: Sequence[int], at: int | None = None, step: int = 0):
             super().__init__()
-            self.files, self.at = files, at
+            self.files, self.at, self.step = files, at, step
 
     class Placed(Message):
         """The cursor's on a row: another one, or the rows were laid out again."""
@@ -190,7 +194,8 @@ class DiffView(ScrollView, can_focus=True):
         self.marking = False  # the anchor's a mark (ctrl+space): moving keeps selecting
         self._rows: list[Row] = []
         self._strips: dict[int, Strip] = {}
-        self.revealed: set[tuple[int, int]] = set()  # the gaps shown: (file, where it is)
+        # The gaps' lines shown, by (file, where it is): how many from its top, its bottom.
+        self.revealed: dict[tuple[int, int], tuple[int, int]] = {}
         self.sources: dict[str, str] = {}  # the files as they are in the PR, once read
 
     def show(self, comments: list[Said], opened: set[int] | None = None) -> None:
@@ -256,26 +261,34 @@ class DiffView(ScrollView, can_focus=True):
         if row and row.said:
             self.toggle_said(row.said)
         elif row and row.gap:
-            self.toggle_gap(row.file, row.gap)
+            self.expand(row)
         elif row:
             self.toggle(row.file)
 
-    def toggle_gap(self, file: int, gap: Gap) -> None:
-        """Show a gap's lines, or hide them; the file's read first, the first time."""
-        if self.files[file].path in self.sources:
-            self.reveal(file, gap.at)
-        else:  # to show once read (e, whole, counts it shown: its file couldn't be read)
-            self.revealed.discard((file, gap.at))
-            self.post_message(self.NeedsFiles([file], gap.at))
+    def expand(self, row: Row) -> None:
+        """More of a gap's lines, as its row says (see diffrows._expanders); the file's read
+        first, the first time."""
+        if row.gap is None:
+            return
+        if self.files[row.file].path in self.sources:
+            self.reveal(row.file, row.gap.at, row.step)
+        else:
+            self.post_message(self.NeedsFiles([row.file], row.gap.at, row.step))
 
-    def reveal(self, file: int, at: int) -> None:
-        """Show the gap's lines, or hide them, its row staying where it is on the screen:
-        lines above a hunk's header come in above it, those after the last hunk below."""
-        where = self._gap_row(file, at)
+    def reveal(self, file: int, at: int, step: int = 0) -> None:
+        """STEP more of the gap's lines, down from its top (``step`` 1) or up from its
+        bottom (-1), or all of them (0), its row staying where it is on the screen. With
+        all of them shown, the cursor's on the first that came in, where the row was."""
+        where = self._gap_row(file, at, step)
         on_screen = (self.cursor if where is None else where) - round(self.scroll_offset.y)
-        self.revealed ^= {(file, at)}
+        down, up = self.revealed.get((file, at), (0, 0))
+        more = {1: (down + STEP, up), -1: (down, up + STEP)}
+        self.revealed[(file, at)] = more.get(step, (WHOLE, up))
         self.show(self.comments)
-        now = self._gap_row(file, at)
+        first = next(gap.first for gap in gaps(self.files[file]) if gap.at == at) + down
+        now = self._gap_row(file, at, step)
+        now = self._gap_row(file, at) if now is None else now  # what's left, in one
+        now = self._line_row(file, first) if now is None else now
         if now is None:  # read, the file ends with the last hunk
             self.notify("That's the end of the file.")
             return
@@ -283,9 +296,22 @@ class DiffView(ScrollView, can_focus=True):
         # Once the view's taken its new height (until then, it can't scroll that far).
         self.call_after_refresh(self.scroll_to, y=max(now - on_screen, 0), animate=False)
 
-    def _gap_row(self, file: int, at: int) -> int | None:
-        """Where a gap's row is, if it has one."""
-        found = (i for i, r in enumerate(self._rows) if r.gap and (r.file, r.gap.at) == (file, at))
+    def _gap_row(self, file: int, at: int, step: int | None = None) -> int | None:
+        """Where a gap's row is (the one for ``step``), if it has one."""
+        found = (
+            i
+            for i, r in enumerate(self._rows)
+            if r.gap and (r.file, r.gap.at) == (file, at) and step in (None, r.step)
+        )
+        return next(found, None)
+
+    def _line_row(self, file: int, new: int) -> int | None:
+        """Where a line shown from a gap is, by its number in the PR."""
+        found = (
+            i
+            for i, r in enumerate(self._rows)
+            if r.file == file and r.line and r.line.outside and r.line.new == new
+        )
         return next(found, None)
 
     def toggle_said(self, said: Said) -> None:
@@ -299,29 +325,42 @@ class DiffView(ScrollView, can_focus=True):
         everything = set(range(len(self.files)))
         if self.opened != everything:
             self.show(self.comments, everything)
-        elif hidden := self._gaps() - self.revealed:
+        elif hidden := self._hidden():
             if unread := sorted({f for f, _ in hidden if self.files[f].path not in self.sources}):
                 self.post_message(self.NeedsFiles(unread))
             else:
                 self.reveal_all()
         else:
-            self.revealed = set()
+            self.revealed = {}
             self.show(self.comments, set())
 
     def e_does(self) -> str:
         """What e does next, for the key bar."""
         if self.opened != set(range(len(self.files))):
             return "Open all"
-        return "Whole files" if self._gaps() - self.revealed else "Close all"
+        return "Whole files" if self._hidden() else "Close all"
 
     def reveal_all(self) -> None:
         """Every gap's lines: the files whole."""
-        self.revealed = self._gaps()
+        everything = ((i, gap.at) for i, file in enumerate(self.files) for gap in gaps(file))
+        self.revealed = dict.fromkeys(everything, (WHOLE, 0))
         self.show(self.comments)
 
-    def _gaps(self) -> set[tuple[int, int]]:
-        """Every gap in the diff, as (file, where it is)."""
-        return {(i, gap.at) for i, file in enumerate(self.files) for gap in gaps(file)}
+    def _hidden(self) -> set[tuple[int, int]]:
+        """The gaps with lines not shown yet, as (file, where it is). (Whole, one whose file
+        couldn't be read counts as shown.)"""
+        return {
+            (i, gap.at)
+            for i, file in enumerate(self.files)
+            for gap in gaps(file)
+            if self._left_out(i, gap)
+        }
+
+    def _left_out(self, file: int, gap: Gap) -> bool:
+        down, up = self.revealed.get((file, gap.at), (0, 0))
+        source = self.sources.get(self.files[file].path)
+        size = gap.size_in(_split(source)) if source is not None else gap.size
+        return down < WHOLE and (size is None or down + up < size)
 
     # -- Moving and selecting ------------------------------------------------------
 
@@ -504,7 +543,7 @@ class DiffView(ScrollView, can_focus=True):
         if row.kind == "file" and not event.shift:
             self.toggle(row.file)
         elif row.gap and not event.shift:
-            self.toggle_gap(row.file, row.gap)
+            self.expand(row)
 
     # -- Drawing ---------------------------------------------------------------------
 
@@ -582,6 +621,12 @@ class DiffView(ScrollView, can_focus=True):
 
     def _background(self, component: str) -> Style:
         return Style(bgcolor=self.get_component_rich_style(component).bgcolor)
+
+
+@lru_cache(maxsize=32)
+def _split(source: str) -> list[str]:
+    """A file's lines (e asks how many a gap has, each time the key bar's drawn)."""
+    return source.splitlines()
 
 
 def _quotable(line: Line) -> bool:
@@ -856,9 +901,10 @@ class DiffPane(Vertical):
 
     @on(DiffView.NeedsFiles)
     def _needs_files(self, event: DiffView.NeedsFiles) -> None:
-        self.run_worker(self._read_files(event.files, event.at), group="file", exclusive=True)
+        work = self._read_files(event.files, event.at, event.step)
+        self.run_worker(work, group="file", exclusive=True)
 
-    async def _read_files(self, wanted: Sequence[int], at: int | None) -> None:
+    async def _read_files(self, wanted: Sequence[int], at: int | None, step: int = 0) -> None:
         """The files as they are in the PR (from Purr's clone: a moment), all at once, then
         the gap's lines (``at``, in the first), or every gap's. One that can't be read stays
         as it is."""
@@ -877,7 +923,7 @@ class DiffPane(Vertical):
         if at is None:
             self.view.reveal_all()
         elif paths[0] in self.view.sources:
-            self.view.reveal(wanted[0], at)
+            self.view.reveal(wanted[0], at, step)
 
     async def _file_text(self, pr: PR, path: str) -> str | None:
         """A file as it is in the PR; None (and a warning) if it can't be read."""
