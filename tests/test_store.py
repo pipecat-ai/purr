@@ -315,6 +315,45 @@ async def test_actions_survive_the_migrations_for_new_kinds(tmp_path):
         assert [a.kind for a in await store.pending_actions(ref)] == kinds
 
 
+async def test_runs_of_a_resumed_session_keep_their_own_cost(tmp_path):
+    """Runs kept their session's running totals: the migration makes them each run's own."""
+    import json
+
+    path = tmp_path / "purr.db"
+    before = len(MIGRATIONS) - 1
+    runs = [  # id, session, cost, API time: running totals in s1, one run in s2
+        (1, "s1", 2.0, 300), (2, "s1", 2.5, 360), (3, "s2", 1.0, 100), (4, "s1", 4.0, 500),
+    ]  # fmt: skip
+    async with aiosqlite.connect(path) as db:
+        script = "\n".join(MIGRATIONS[:before])
+        await db.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {before};\nCOMMIT;")
+        for run_id, session, cost, api in runs:
+            await db.execute(
+                "INSERT INTO runs (id, session_id, repo, number, kind, queued_at, status,"
+                " cost_usd, api_duration_ms) VALUES (?, ?, 'a/b', 1, 'message', 't', 'done', ?, ?)",
+                (run_id, session, cost, api),
+            )
+            done = {"kind": "result", "turns": 2, "cost_usd": cost, "api_duration_ms": api}
+            await db.execute(
+                "INSERT INTO messages (run_id, at, repo, number, kind, author, data)"
+                " VALUES (?, 't', 'a/b', 1, 'result', 'agent', ?)",
+                (run_id, json.dumps(done)),
+            )
+        await db.commit()
+
+    async with Store.connect(path) as store:
+        got = {
+            run["id"]: (run["cost_usd"], run["api_duration_ms"])
+            for run in await store.runs(PRRef("a/b", 1))
+        }
+        assert got == {1: (2.0, 300), 2: (0.5, 60), 3: (1.0, 100), 4: (1.5, 140)}
+    async with aiosqlite.connect(path) as db:
+        rows = await db.execute_fetchall("SELECT run_id, data FROM messages ORDER BY run_id")
+    said = {run_id: json.loads(data) for run_id, data in rows}
+    assert [said[i]["cost_usd"] for i in (1, 2, 3, 4)] == [2.0, 0.5, 1.0, 1.5]
+    assert said[4] == {"kind": "result", "turns": 2, "cost_usd": 1.5, "api_duration_ms": 140}
+
+
 async def test_your_own_prs_go_with_the_migration_that_drops_them(tmp_path):
     """You work on your own PRs elsewhere: what Purr had of them goes, proposals and all."""
     path = tmp_path / "purr.db"

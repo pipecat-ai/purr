@@ -296,6 +296,74 @@ async def test_a_run_waits_for_its_background_agents(monkeypatch, tmp_path):
     assert [e["running"] for e in entries if e["kind"] == "background"] == [1, 0]
 
 
+async def test_a_resumed_run_says_what_it_cost_not_the_session(monkeypatch, tmp_path):
+    """Claude Code picks up a session's totals when it resumes it: the run's are less those."""
+    import json
+
+    import claude_agent_sdk._internal.sessions as sessions
+    from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+
+    import purr.review.agent
+    from purr.models import PR
+
+    states = [
+        {"type": "cost-state", "totalCostUSD": 0.5, "totalAPIDuration": 4000},
+        {"type": "user", "uuid": "u1", "message": {"role": "user", "content": "Review it"}},
+        {"type": "cost-state", "totalCostUSD": 1.0, "totalAPIDuration": 8000},
+    ]
+    content = "\n".join(json.dumps(line) for line in states)
+    monkeypatch.setattr(sessions, "_read_session_file", lambda session_id, directory: content)
+    stream = [
+        AssistantMessage(content=[TextBlock("Yes, that's the race.")], model="m"),
+        ResultMessage(
+            subtype="success", duration_ms=1500, duration_api_ms=9000, is_error=False,
+            num_turns=1, session_id="s", total_cost_usd=1.25, usage={}, result="Yes",
+        ),
+    ]  # fmt: skip
+
+    class Client:
+        def __init__(self, options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def query(self, prompt):
+            pass
+
+        async def receive_messages(self):
+            for message in stream:
+                yield message
+
+    monkeypatch.setattr(purr.review.agent, "ClaudeSDKClient", Client)
+    entries = []
+
+    async def on_message(entry):
+        entries.append(entry)
+
+    callbacks = purr.review.agent.ReviewCallbacks(
+        on_message=on_message, on_submit=None, on_propose=None, on_ask=None, on_threads=None
+    )
+    pr = PR(repo="a/b", number=1, title="t", author="x", url="u", head_sha="h", updated_at="")
+
+    async def run(resume: bool):
+        entries.clear()
+        return await purr.review.agent.ClaudeReviewAgent().run(
+            pr=pr, worktree=tmp_path, session_id="s", resume=resume, prompt="p",
+            callbacks=callbacks,
+        )  # fmt: skip
+
+    got = await run(resume=True)
+    assert (got.cost_usd, got.api_duration_ms) == (0.25, 1000)  # the last cost-state's taken away
+    [done] = [e for e in entries if e["kind"] == "result"]
+    assert (done["cost_usd"], done["api_duration_ms"]) == (0.25, 1000)
+    got = await run(resume=False)  # a new session: nothing to take away
+    assert (got.cost_usd, got.api_duration_ms) == (1.25, 9000)
+
+
 def test_a_stopped_background_task_isnt_a_failure():
     from purr.tui.entries import render_entry
 
