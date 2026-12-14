@@ -4,6 +4,7 @@ from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
 from textual import events
+from textual.geometry import Size
 from textual.message import Message
 from textual.selection import Selection
 from textual.strip import Strip
@@ -31,6 +32,7 @@ class Transcript(RichLog):
     _rewrap: Timer | None = None
     _at_end = True  # scrolled to the end, where it stays when it gets shorter
     _hidden_writes = False  # written to while hidden: wrapped for no width
+    _live_from: int | None = None  # the first line of what's still being written, if any
 
     def write(self, *args, **kwargs) -> "Transcript":
         # Hidden (the diff zoomed in its place), it has no width, and RichLog wraps what's
@@ -98,7 +100,29 @@ class Transcript(RichLog):
     def clear(self) -> "Transcript":
         if self.text_selection is not None:
             self.screen.clear_selection()  # the text it was over is gone
+        self._live_from = None
         return super().clear()
+
+    def write_live(self, *renderables: object) -> None:
+        """What the agent's still writing, at the end, in place of what was there of it
+        before. It follows the end only if you're there: you may be reading further up."""
+        at_end = self._at_end
+        self.drop_live()
+        if not self._size_known:  # RichLog keeps writes for later: nothing to take back
+            return
+        self._live_from = len(self.lines)
+        for renderable in renderables:
+            self.write(renderable, scroll_end=at_end)
+
+    def drop_live(self) -> None:
+        """Take back what write_live wrote: the whole of it is about to be written."""
+        if self._live_from is None:
+            return
+        del self.lines[self._live_from :]
+        self._live_from = None
+        self._line_cache.clear()
+        self.virtual_size = Size(self._widest_line_width, len(self.lines))
+        self.refresh()
 
     def render_line(self, y: int) -> Strip:
         self._rewrap_hidden_writes()

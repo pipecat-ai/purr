@@ -296,6 +296,126 @@ async def test_a_run_waits_for_its_background_agents(monkeypatch, tmp_path):
     assert [e["running"] for e in entries if e["kind"] == "background"] == [1, 0]
 
 
+async def test_the_reply_shows_as_its_written(monkeypatch):
+    """A few words at a time, as Claude Code shows it: each ``partial`` has what's written
+    so far, then the whole of it comes as its own entry. Not an agent's, nor a tool's input."""
+    from claude_agent_sdk import AssistantMessage, TextBlock
+    from claude_agent_sdk.types import StreamEvent
+
+    import purr.review.agent
+    from purr.review.agent import AgentRun
+
+    def event(kind: str, parent: str | None = None, **fields) -> StreamEvent:
+        return StreamEvent(uuid="u", session_id="s", event={"type": kind, **fields},
+                           parent_tool_use_id=parent)  # fmt: skip
+
+    def delta(kind: str, field: str, text: str, parent: str | None = None) -> StreamEvent:
+        return event("content_block_delta", parent, delta={"type": kind, field: text})
+
+    stream = [
+        event("content_block_start", content_block={"type": "thinking"}),
+        delta("thinking_delta", "thinking", "**Checking the lock.**"),
+        event("content_block_start", content_block={"type": "text"}),
+        delta("text_delta", "text", "Yes: "),
+        delta("text_delta", "text", "stop() ", parent="t1"),  # an agent's: not shown
+        delta("input_json_delta", "partial_json", '{"comm'),  # a tool's input: not shown
+        delta("text_delta", "text", "doesn't wait."),
+        AssistantMessage(content=[TextBlock("Yes: doesn't wait.")], model="m"),
+    ]
+    entries = []
+
+    async def on_message(entry):
+        entries.append(entry)
+
+    async def follow():
+        entries.clear()
+        run = AgentRun(on_message, None)
+        for message in stream:
+            await run._take(message)
+        return [(e["kind"], e.get("of"), e["text"]) for e in entries]
+
+    monkeypatch.setattr(purr.review.agent, "PARTIAL_EVERY", 0)
+    assert await follow() == [
+        ("partial", "thinking", "**Checking the lock.**"),
+        ("partial", "text", "Yes: "),
+        ("partial", "text", "Yes: doesn't wait."),
+        ("text", None, "Yes: doesn't wait."),
+    ]
+    monkeypatch.setattr(purr.review.agent, "PARTIAL_EVERY", 60)  # the screen keeps up
+    assert await follow() == [
+        ("partial", "thinking", "**Checking the lock.**"),
+        ("text", None, "Yes: doesn't wait."),
+    ]
+
+
+async def test_a_resumed_run_says_what_it_cost_not_the_session(monkeypatch, tmp_path):
+    """Claude Code picks up a session's totals when it resumes it: the run's are less those."""
+    import json
+
+    import claude_agent_sdk._internal.sessions as sessions
+    from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+
+    import purr.review.agent
+    from purr.models import PR
+
+    states = [
+        {"type": "cost-state", "totalCostUSD": 0.5, "totalAPIDuration": 4000},
+        {"type": "user", "uuid": "u1", "message": {"role": "user", "content": "Review it"}},
+        {"type": "cost-state", "totalCostUSD": 1.0, "totalAPIDuration": 8000},
+    ]
+    content = "\n".join(json.dumps(line) for line in states)
+    monkeypatch.setattr(sessions, "_read_session_file", lambda session_id, directory: content)
+    stream = [
+        AssistantMessage(content=[TextBlock("Yes, that's the race.")], model="m"),
+        ResultMessage(
+            subtype="success", duration_ms=1500, duration_api_ms=9000, is_error=False,
+            num_turns=1, session_id="s", total_cost_usd=1.25, usage={}, result="Yes",
+        ),
+    ]  # fmt: skip
+
+    class Client:
+        def __init__(self, options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def query(self, prompt):
+            pass
+
+        async def receive_messages(self):
+            for message in stream:
+                yield message
+
+    monkeypatch.setattr(purr.review.agent, "ClaudeSDKClient", Client)
+    entries = []
+
+    async def on_message(entry):
+        entries.append(entry)
+
+    callbacks = purr.review.agent.ReviewCallbacks(
+        on_message=on_message, on_submit=None, on_propose=None, on_ask=None, on_threads=None
+    )
+    pr = PR(repo="a/b", number=1, title="t", author="x", url="u", head_sha="h", updated_at="")
+
+    async def run(resume: bool):
+        entries.clear()
+        return await purr.review.agent.ClaudeReviewAgent().run(
+            pr=pr, worktree=tmp_path, session_id="s", resume=resume, prompt="p",
+            callbacks=callbacks,
+        )  # fmt: skip
+
+    got = await run(resume=True)
+    assert (got.cost_usd, got.api_duration_ms) == (0.25, 1000)  # the last cost-state's taken away
+    [done] = [e for e in entries if e["kind"] == "result"]
+    assert (done["cost_usd"], done["api_duration_ms"]) == (0.25, 1000)
+    got = await run(resume=False)  # a new session: nothing to take away
+    assert (got.cost_usd, got.api_duration_ms) == (1.25, 9000)
+
+
 def test_a_stopped_background_task_isnt_a_failure():
     from purr.tui.entries import render_entry
 

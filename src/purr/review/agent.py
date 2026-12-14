@@ -10,10 +10,11 @@ from the TUI, or in Claude Code itself (``claude --resume``).
 import asyncio
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -36,6 +37,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import (
     TERMINAL_TASK_STATUSES,
+    StreamEvent,
     SystemMessage,
     TaskNotificationMessage,
     TaskProgressMessage,
@@ -586,6 +588,15 @@ def track_tasks(message: Any, running: dict[str, str]) -> None:
             running.pop(message.task_id, None)
 
 
+# What the agent's still writing is shown at most this often (seconds): it comes a few
+# words at a time, many times a second.
+PARTIAL_EVERY = 0.1
+
+# The pieces of a reply that are shown as they come: the delta's type, and the transcript
+# entry's kind and the delta's field that has the text.
+STREAMED = {"text_delta": ("text", "text"), "thinking_delta": ("thinking", "thinking")}
+
+
 def session_state(message: Any) -> str | None:
     """The CLI's session state, if ``message`` reports it: ``running``,
     ``requires_action`` (it's asking something) or ``idle`` (no further turn owed:
@@ -713,22 +724,62 @@ class SessionExtras:
     answers: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
-def session_extras(session_id: str, worktree: Path) -> SessionExtras:
-    """What the session file keeps that the SDK's session reader leaves out (see
-    :class:`SessionExtras`), read from the file in one go."""
+def _session_file(session_id: str, cwd: Path) -> list[dict]:
+    """The session file's entries (blocking: reads it); none if the SDK's reader moved."""
     try:
         from claude_agent_sdk._internal.sessions import _read_session_file
 
-        content = _read_session_file(session_id, str(worktree)) or ""
-    except Exception:  # the SDK's own reader moved: just without them
-        return SessionExtras()
-    extras = SessionExtras()
-    last = ""  # the latest message the reader keeps
+        content = _read_session_file(session_id, str(cwd)) or ""
+    except Exception:
+        return []
+    entries = []
     for line in content.splitlines():
         try:
-            entry = json.loads(line)
+            entries.append(json.loads(line))
         except ValueError:
             continue
+    return entries
+
+
+@dataclass(frozen=True)
+class SessionTotals:
+    """What a session had cost, and its time on the API, before a run.
+
+    Claude Code picks them up again when it resumes a session, so a run's result says
+    the session's totals, not the run's own: take these away to get the run's.
+    """
+
+    cost_usd: float = 0.0
+    api_duration_ms: int = 0
+
+
+def session_totals(session_id: str, cwd: Path) -> SessionTotals:
+    """The session's totals so far (blocking: reads its file), from the last
+    ``cost-state`` Claude Code saved in it."""
+    entries = _session_file(session_id, cwd)
+    states = [entry for entry in entries if entry.get("type") == "cost-state"]
+    if not states:
+        return SessionTotals()
+    last = states[-1]
+    return SessionTotals(
+        cost_usd=float(last.get("totalCostUSD") or 0.0),
+        api_duration_ms=int(last.get("totalAPIDuration") or 0),
+    )
+
+
+async def totals_before(session_id: str, cwd: Path, resume: bool) -> SessionTotals:
+    """What the session had cost before this run: nothing for a new one."""
+    if not resume:
+        return SessionTotals()
+    return await asyncio.to_thread(session_totals, session_id, cwd)
+
+
+def session_extras(session_id: str, worktree: Path) -> SessionExtras:
+    """What the session file keeps that the SDK's session reader leaves out (see
+    :class:`SessionExtras`), read from the file in one go."""
+    extras = SessionExtras()
+    last = ""  # the latest message the reader keeps
+    for entry in _session_file(session_id, worktree):
         if _visible(entry):
             last = entry["uuid"]
         if prompt := _queued_prompt(entry):
@@ -1031,20 +1082,36 @@ def _ask_the_user(
     return can_use_tool
 
 
-def _agent_result(message: ResultMessage) -> AgentResult:
+def _agent_result(message: ResultMessage, before: SessionTotals) -> AgentResult:
     """A turn's result as the run's. Its figures are running totals, so the last turn's
-    are the whole run's."""
+    are the whole run's, less what the session had cost before it (``before``)."""
     return AgentResult(
         text=message.result,
         is_error=message.is_error,
         error=message.result if message.is_error else None,
-        cost_usd=message.total_cost_usd,
+        cost_usd=_less(message.total_cost_usd, before.cost_usd),
         turns=message.num_turns,
         duration_ms=message.duration_ms,
-        api_duration_ms=message.duration_api_ms,
+        api_duration_ms=_less(message.duration_api_ms, before.api_duration_ms),
         model=_models(message),
         usage=message.usage or {},
     )
+
+
+Number = TypeVar("Number", int, float)
+
+
+def _less(total: Number | None, before: Number) -> Number | None:
+    """A running total less what it was before the run (never below nothing)."""
+    return None if total is None else max(total - before, 0)
+
+
+def _run_figures(entry: dict, before: SessionTotals) -> dict:
+    """A turn's result entry with the run's own cost and API time, not the session's."""
+    return entry | {
+        "cost_usd": _less(entry.get("cost_usd"), before.cost_usd),
+        "api_duration_ms": _less(entry.get("api_duration_ms"), before.api_duration_ms),
+    }
 
 
 class AgentRun:
@@ -1053,10 +1120,14 @@ class AgentRun:
     what you write meanwhile (``inbox``)."""
 
     def __init__(
-        self, on_message: Callable[[dict], Awaitable[None]], inbox: "asyncio.Queue[str] | None"
+        self,
+        on_message: Callable[[dict], Awaitable[None]],
+        inbox: "asyncio.Queue[str] | None",
+        before: SessionTotals = SessionTotals(),
     ):
         self.on_message = on_message
         self.inbox = inbox
+        self.before = before  # the session's totals before the run (see SessionTotals)
         self.result = AgentResult()
         self.running: dict[str, str] = {}  # background tasks (agents, shells) still at work
         self.state: str | None = None  # the CLI's session state, once it reports one
@@ -1064,6 +1135,8 @@ class AgentRun:
         self.unseen = 0  # your messages sent while it was idle, until it takes up work
         self.sending = 0  # your messages on their way into the session
         self.reports = asyncio.Event()  # the CLI reports its state: messages can go in live
+        self.writing = ""  # the reply (or its reasoning) it's writing, so far
+        self.shown_at = 0.0  # when that was last passed on (monotonic)
         self.done: dict | None = None  # the last turn's result: "done", once, at the end
 
     async def follow(self, client: ClaudeSDKClient) -> None:
@@ -1112,17 +1185,42 @@ class AgentRun:
         if (state := session_state(message)) is not None:
             self._state_changed(state)
             return self._over()
+        if isinstance(message, StreamEvent):
+            if (partial := self._streamed(message)) is not None:
+                await self.on_message(partial)
+            return False
         if isinstance(message, AssistantMessage) and not message.parent_tool_use_id:
             self.turn_over, self.unseen = False, 0  # a turn under way
         await self._pass_on(self._tracked_entries(message))
         if not isinstance(message, ResultMessage):
             return False
-        self.result = _agent_result(message)
+        self.result = _agent_result(message, self.before)
         # A turn can end with agents still working in the background
         # ("I'll get back to you"): Claude Code carries on when they
         # report, so the run isn't over until none are left.
         self.turn_over = True
         return self._over()
+
+    def _streamed(self, message: StreamEvent) -> dict | None:
+        """What the agent's writing so far, from a piece of its reply as it comes: a
+        ``partial`` entry, at most every PARTIAL_EVERY seconds. The whole of it comes
+        next, as its own entry, once it's written. Not its agents': they aren't shown."""
+        event = message.event
+        if message.parent_tool_use_id:
+            return None
+        if event.get("type") == "content_block_start":
+            self.writing = ""
+            return None
+        delta = event.get("delta") or {}
+        if event.get("type") != "content_block_delta" or delta.get("type") not in STREAMED:
+            return None
+        kind, text = STREAMED[delta["type"]]
+        self.writing += delta.get(text) or ""
+        now = time.monotonic()
+        if now - self.shown_at < PARTIAL_EVERY:
+            return None
+        self.shown_at = now
+        return {"kind": "partial", "of": kind, "text": self.writing}
 
     def _state_changed(self, state: str) -> None:
         self.state = state
@@ -1148,7 +1246,8 @@ class AgentRun:
     async def _pass_on(self, entries: list[dict]) -> None:
         for entry in entries:
             if entry["kind"] == "result":
-                self.done = entry  # a turn's end, maybe not the run's
+                # A turn's end, maybe not the run's.
+                self.done = _run_figures(entry, self.before)
                 continue
             await self.on_message(entry)
 
@@ -1230,8 +1329,9 @@ class ClaudeReviewAgent:
             plan=plan,
             model=model,
         )
+        before = await totals_before(session_id, worktree, resume)
         async with ClaudeSDKClient(options) as client:
-            run = AgentRun(callbacks.on_message, inbox)
+            run = AgentRun(callbacks.on_message, inbox, before)
             await client.query(prompt)
             await run.follow(client)
         return await run.finish()
@@ -1279,6 +1379,8 @@ class ClaudeReviewAgent:
             # Summaries of the agent's reasoning, shown in the PR session like
             # Claude Code does (the default, "omitted", returns them empty).
             thinking={"type": "adaptive", "display": "summarized"},
+            # The reply as it's written, a few words at a time, as Claude Code shows it.
+            include_partial_messages=True,
             model=model or self._model,
             stderr=log_stderr,
             max_budget_usd=self._max_budget_usd,
