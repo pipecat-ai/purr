@@ -134,6 +134,7 @@ class SessionState:
     """What the UI keeps about a PR's session between redraws."""
 
     entries: list[dict] | None = None  # None until the transcript is loaded
+    partial: dict | None = None  # what the agent's still writing, till the whole of it comes
     progress: str | None = None  # what the review's doing; None once nothing is
     waiting: bool = False  # it waits on you, or for its turn: nothing works on it yet
     since: float | None = None  # when the agent started working (monotonic)
@@ -825,6 +826,8 @@ class PRSession(Vertical):
         self._wrote = True
         for entry in state.entries or []:
             self._write(entry)
+        if state.partial:
+            self._write_live(state.partial)
         if not state.entries:
             log.scroll_home(animate=False)
         elif keep_place and place < 1:
@@ -852,13 +855,30 @@ class PRSession(Vertical):
             return []
 
     def append(self, pr_key: str, entry: dict) -> None:
-        """A live transcript entry for some PR; drawn if it's the one shown."""
+        """A live transcript entry for some PR; drawn if it's the one shown. A ``partial``
+        one (what the agent's still writing) stands in for the next, till it comes."""
         state = self.purr_app.sessions.setdefault(pr_key, SessionState())
         if state.entries is None:
             return  # not loaded yet; it'll come with the history
+        drawn = bool(self._drawn) and str(self._drawn) == pr_key
+        if entry.get("kind") == "partial":
+            state.partial = entry
+            if drawn:
+                self._write_live(entry)
+            return
+        state.partial = None
         state.entries.append(entry)
-        if self._drawn and str(self._drawn) == pr_key:
+        if drawn:
             self._write(entry)
+
+    def _write_live(self, partial: dict) -> None:
+        """What the agent's still writing, drawn as the entry it'll be."""
+        entry = {"kind": partial["of"], "text": partial["text"]}
+        renderable = render_entry(entry, full_thinking=self.purr_app.full_thinking)
+        if renderable is None:
+            return
+        gap = [Text("")] if self._wrote else []
+        self.query_one(Transcript).write_live(*gap, renderable)
 
     def _write(self, entry: dict) -> None:
         """One transcript entry, a blank line apart from the one before it.
@@ -873,7 +893,8 @@ class PRSession(Vertical):
         renderable = render_entry(entry, full_thinking=app.full_thinking, proposed=before)
         if renderable is None:
             return
-        log = self.query_one(RichLog)
+        log = self.query_one(Transcript)
+        log.drop_live()
         if self._wrote and entry.get("kind") != "tool_result":
             log.write(Text(""))
         log.write(renderable)

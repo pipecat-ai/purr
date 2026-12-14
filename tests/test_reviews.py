@@ -1296,15 +1296,19 @@ async def test_what_background_agents_are_up_to_shows_but_isnt_kept(make):
         {"kind": "task", "event": "started", "text": "Bug scan", "id": "a1"},
         {"kind": "background", "running": 1},
         {"kind": "task_progress", "id": "a1", "text": "Bug scan", "tool": "Grep", "tools": 14},
+        {"kind": "partial", "of": "text", "text": "Found a"},  # the whole of it comes next
     ]
     await s.client.request(StartReview(pr=REF))
     await eventually(lambda: s.client.of(ReviewFinished))
     progress = [p.text for p in s.client.of(ReviewProgress)]
     assert "In the background: Bug scan" in progress
     assert "In the background: Bug scan · Grep · 14 tool uses" in progress
-    # Status, not the conversation: neither is kept with the run's messages.
+    # Status, not the conversation: none is kept with the run's messages. What it's still
+    # writing goes to the screen all the same.
     kept = {m["kind"] for m in await s.store.messages(REF)}
-    assert "task" in kept and not kept & {"task_progress", "background"}
+    assert "task" in kept and not kept & {"task_progress", "background", "partial"}
+    shown = [m.message["kind"] for m in s.client.of(SessionMessage)]
+    assert "partial" in shown
     assert describe_background({"text": "Lint", "tools": 1}) == (
         "In the background: Lint · 1 tool use"
     )

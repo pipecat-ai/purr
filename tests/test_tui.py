@@ -1958,6 +1958,39 @@ async def test_waiting_on_its_author_then_done_once_merged(tmp_path):
         assert (await store.get_pr(three)).state == PRState.NEEDS_YOU
 
 
+async def test_the_reply_grows_in_place_as_its_written(tmp_path):
+    """What the agent's still writing shows at the end of the conversation, longer each
+    time, then the whole of it in its place: once, as Claude Code shows it."""
+    app, github = make_app(tmp_path)
+    github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus")]
+    async with app.run_test(size=(140, 45)) as pilot:
+        await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
+        await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
+        await open_repo(pilot, app)
+        await until(pilot, lambda: len(pr_ids(app)) == 1)
+        session = app.main.repo.session
+        await until(pilot, lambda: session.pr is not None and session._drawn is not None)
+        log = session.query_one("#transcript")
+        ref = str(session.pr.ref)
+
+        def said(text: str) -> int:
+            return sum(text in line.text for line in log.lines)
+
+        before = len(log.lines)
+        for text in ["Yes: stop()", "Yes: stop() doesn't wait", "Yes: stop() doesn't wait."]:
+            session.append(ref, {"kind": "partial", "of": "text", "text": text})
+            await pilot.pause()
+        assert said("Yes: stop() doesn't wait.") == 1 and said("Yes: stop()") == 1
+        session.redraw()  # the pane drawn again (wider, say): it's still there
+        assert said("Yes: stop() doesn't wait.") == 1
+        session.append(ref, {"kind": "text", "text": "Yes: stop() doesn't wait for it."})
+        await pilot.pause()
+        assert said("Yes: stop()") == 1 and said("doesn't wait for it.") == 1
+        assert len(log.lines) == before + 2  # a blank line, then the reply
+        assert session.state().partial is None
+        assert [e["kind"] for e in session.state().entries] == ["text"]
+
+
 async def test_selecting_text_in_the_pr_pane_copies_it(tmp_path, monkeypatch):
     """Drag over the PR's description or conversation: it's selected, and copied, as
     terminals do. ctrl+c copies too, and never quits."""

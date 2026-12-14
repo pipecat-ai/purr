@@ -296,6 +296,58 @@ async def test_a_run_waits_for_its_background_agents(monkeypatch, tmp_path):
     assert [e["running"] for e in entries if e["kind"] == "background"] == [1, 0]
 
 
+async def test_the_reply_shows_as_its_written(monkeypatch):
+    """A few words at a time, as Claude Code shows it: each ``partial`` has what's written
+    so far, then the whole of it comes as its own entry. Not an agent's, nor a tool's input."""
+    from claude_agent_sdk import AssistantMessage, TextBlock
+    from claude_agent_sdk.types import StreamEvent
+
+    import purr.review.agent
+    from purr.review.agent import AgentRun
+
+    def event(kind: str, parent: str | None = None, **fields) -> StreamEvent:
+        return StreamEvent(uuid="u", session_id="s", event={"type": kind, **fields},
+                           parent_tool_use_id=parent)  # fmt: skip
+
+    def delta(kind: str, field: str, text: str, parent: str | None = None) -> StreamEvent:
+        return event("content_block_delta", parent, delta={"type": kind, field: text})
+
+    stream = [
+        event("content_block_start", content_block={"type": "thinking"}),
+        delta("thinking_delta", "thinking", "**Checking the lock.**"),
+        event("content_block_start", content_block={"type": "text"}),
+        delta("text_delta", "text", "Yes: "),
+        delta("text_delta", "text", "stop() ", parent="t1"),  # an agent's: not shown
+        delta("input_json_delta", "partial_json", '{"comm'),  # a tool's input: not shown
+        delta("text_delta", "text", "doesn't wait."),
+        AssistantMessage(content=[TextBlock("Yes: doesn't wait.")], model="m"),
+    ]
+    entries = []
+
+    async def on_message(entry):
+        entries.append(entry)
+
+    async def follow():
+        entries.clear()
+        run = AgentRun(on_message, None)
+        for message in stream:
+            await run._take(message)
+        return [(e["kind"], e.get("of"), e["text"]) for e in entries]
+
+    monkeypatch.setattr(purr.review.agent, "PARTIAL_EVERY", 0)
+    assert await follow() == [
+        ("partial", "thinking", "**Checking the lock.**"),
+        ("partial", "text", "Yes: "),
+        ("partial", "text", "Yes: doesn't wait."),
+        ("text", None, "Yes: doesn't wait."),
+    ]
+    monkeypatch.setattr(purr.review.agent, "PARTIAL_EVERY", 60)  # the screen keeps up
+    assert await follow() == [
+        ("partial", "thinking", "**Checking the lock.**"),
+        ("text", None, "Yes: doesn't wait."),
+    ]
+
+
 async def test_a_resumed_run_says_what_it_cost_not_the_session(monkeypatch, tmp_path):
     """Claude Code picks up a session's totals when it resumes it: the run's are less those."""
     import json
