@@ -7,7 +7,7 @@ with headless Chrome and put together with ImageMagick.
 
     uv run python scripts/record_demo.py [purr.gif] [version]
 
-The version is the one the GIF shows: the release it's for (0.12.0). Without one,
+The version is the one the GIF shows: the release it's for (0.13.0). Without one,
 this build's, without its dev part (0.6.1.dev14: 0.6.1).
 
 Needs ``google-chrome`` (or ``chromium``) and ``magick`` on your PATH.
@@ -168,7 +168,7 @@ diff --git a/tests/test_llm_service.py b/tests/test_llm_service.py
 +    assert service.pushed(FunctionCallCancelFrame)
 """
 
-# What the diff leaves out between its two hunks (tab shows it): lines 413 to 420 of the
+# What the diff leaves out between its two hunks (space shows it): lines 413 to 420 of the
 # file as it is in the PR. The rest of the file is blank; the demo doesn't show it.
 BETWEEN = """\
     async def _push_result(self, runner: FunctionCallRunner, result: Any):
@@ -498,14 +498,14 @@ async def story(app: PurrApp, record: Recorder) -> None:
     await until(pilot, lambda: "Request changes?" in str(decision.render()))
     await record.shot(1.5)
 
-    await pilot.press("d")  # the diff, zoomed: all of it, to read
+    await pilot.press("d")  # the diff, beside the conversation
     view = repo.query_one(DiffView)
     await until(pilot, lambda: repo.diff_shown and len(view._rows) > 2)
     await record.shot(2.0)
     for _ in range(3):  # n: to the next change (the file, its hunks), to the second hunk
         await pilot.press("n")
         await record.shot(0.7)
-    await pilot.press("tab")  # the lines between the hunks
+    await pilot.press("space")  # the lines between the hunks
     await until(pilot, lambda: any(row.line and row.line.new == 413 for row in view._rows))
     await record.shot(2.5)
     await move_to(record, view, new=423)  # the line the agent's comment is about
