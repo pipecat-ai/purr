@@ -100,8 +100,10 @@ def _claude_settings() -> Path:
 
 
 def _at_rest(state: SessionState) -> None:
-    """The agent's not at work on the PR: nothing under way, nothing in the background."""
+    """The agent's not at work on the PR: nothing under way, nothing in the background,
+    nothing it's still writing."""
     state.progress, state.waiting, state.since, state.background = None, False, None, 0
+    state.partial = None
 
 
 # The splash shows at least this long (seconds), so it's seen, not a flicker; only if
@@ -576,7 +578,7 @@ class PurrApp(App):
 
     def _review_started(self, event: ReviewStarted) -> None:
         state = self._session_state(event.pr)
-        state.entries, state.ask = [], None  # a new session
+        state.entries, state.ask, state.partial = [], None, None  # a new session
         _at_rest(state)
         self._session_changed(event.pr, new=True)
 
@@ -599,7 +601,7 @@ class PurrApp(App):
         self._review_ended(event.pr)
         if event.dropped:
             state = self._session_state(event.pr)
-            state.entries, state.ask = None, None  # the earlier review's, read again
+            state.entries, state.ask, state.partial = None, None, None  # the earlier review's
             self._session_changed(event.pr, new=True)
 
     def _review_ended(self, pr: str) -> None:

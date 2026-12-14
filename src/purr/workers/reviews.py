@@ -947,7 +947,9 @@ class ReviewWorker(BaseWorker):
         if entry["kind"] == "task_progress":  # what a background task's up to: status
             await self._progress(run.ref, describe_background(entry))
             return
-        if entry["kind"] != "background":  # how many are out: status too
+        # How many are out (status too), and what it's still writing (the whole of it
+        # comes next) aren't kept.
+        if entry["kind"] not in ("background", "partial"):
             await self._store.add_message(run.id, run.ref, entry)
         await self.send_bus_message(
             SessionMessage(source=self.name, pr=str(run.ref), message=entry)

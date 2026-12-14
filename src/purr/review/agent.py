@@ -10,6 +10,7 @@ from the TUI, or in Claude Code itself (``claude --resume``).
 import asyncio
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -36,6 +37,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import (
     TERMINAL_TASK_STATUSES,
+    StreamEvent,
     SystemMessage,
     TaskNotificationMessage,
     TaskProgressMessage,
@@ -580,6 +582,15 @@ def track_tasks(message: Any, running: dict[str, str]) -> None:
             running.pop(message.task_id, None)
 
 
+# What the agent's still writing is shown at most this often (seconds): it comes a few
+# words at a time, many times a second.
+PARTIAL_EVERY = 0.1
+
+# The pieces of a reply that are shown as they come: the delta's type, and the transcript
+# entry's kind and the delta's field that has the text.
+STREAMED = {"text_delta": ("text", "text"), "thinking_delta": ("thinking", "thinking")}
+
+
 def session_state(message: Any) -> str | None:
     """The CLI's session state, if ``message`` reports it: ``running``,
     ``requires_action`` (it's asking something) or ``idle`` (no further turn owed:
@@ -1046,6 +1057,8 @@ class AgentRun:
         self.unseen = 0  # your messages sent while it was idle, until it takes up work
         self.sending = 0  # your messages on their way into the session
         self.reports = asyncio.Event()  # the CLI reports its state: messages can go in live
+        self.writing = ""  # the reply (or its reasoning) it's writing, so far
+        self.shown_at = 0.0  # when that was last passed on (monotonic)
         self.done: dict | None = None  # the last turn's result: "done", once, at the end
 
     async def follow(self, client: ClaudeSDKClient) -> None:
@@ -1094,6 +1107,10 @@ class AgentRun:
         if (state := session_state(message)) is not None:
             self._state_changed(state)
             return self._over()
+        if isinstance(message, StreamEvent):
+            if (partial := self._streamed(message)) is not None:
+                await self.on_message(partial)
+            return False
         if isinstance(message, AssistantMessage) and not message.parent_tool_use_id:
             self.turn_over, self.unseen = False, 0  # a turn under way
         await self._pass_on(self._tracked_entries(message))
@@ -1105,6 +1122,27 @@ class AgentRun:
         # report, so the run isn't over until none are left.
         self.turn_over = True
         return self._over()
+
+    def _streamed(self, message: StreamEvent) -> dict | None:
+        """What the agent's writing so far, from a piece of its reply as it comes: a
+        ``partial`` entry, at most every PARTIAL_EVERY seconds. The whole of it comes
+        next, as its own entry, once it's written. Not its agents': they aren't shown."""
+        event = message.event
+        if message.parent_tool_use_id:
+            return None
+        if event.get("type") == "content_block_start":
+            self.writing = ""
+            return None
+        delta = event.get("delta") or {}
+        if event.get("type") != "content_block_delta" or delta.get("type") not in STREAMED:
+            return None
+        kind, text = STREAMED[delta["type"]]
+        self.writing += delta.get(text) or ""
+        now = time.monotonic()
+        if now - self.shown_at < PARTIAL_EVERY:
+            return None
+        self.shown_at = now
+        return {"kind": "partial", "of": kind, "text": self.writing}
 
     def _state_changed(self, state: str) -> None:
         self.state = state
@@ -1261,6 +1299,8 @@ class ClaudeReviewAgent:
             # Summaries of the agent's reasoning, shown in the PR session like
             # Claude Code does (the default, "omitted", returns them empty).
             thinking={"type": "adaptive", "display": "summarized"},
+            # The reply as it's written, a few words at a time, as Claude Code shows it.
+            include_partial_messages=True,
             model=model or self._model,
             stderr=log_stderr,
             max_budget_usd=self._max_budget_usd,
