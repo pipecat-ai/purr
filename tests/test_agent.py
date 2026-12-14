@@ -622,6 +622,7 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
         plugin=None, skill=None, plan=None, model=None,
     )  # fmt: skip
     assert options.permission_mode == "auto"
+    assert options.env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no use in a review
     assert options.allowed_tools == [
         "mcp__purr__submit_review",
         "mcp__purr__propose_action",

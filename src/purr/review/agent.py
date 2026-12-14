@@ -588,6 +588,15 @@ def track_tasks(message: Any, running: dict[str, str]) -> None:
             running.pop(message.task_id, None)
 
 
+# Claude Code's environment for a review:
+REVIEW_ENV = {
+    # When the session's done for now ("idle"), and when it takes up work again.
+    "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
+    # Not your claude.ai connectors (mail, calendar, docs, ...): no use in a review, and
+    # their tools went into every request (about 5k tokens of one's 39k, measured).
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+}
+
 # What the agent's still writing is shown at most this often (seconds): it comes a few
 # words at a time, many times a second.
 PARTIAL_EVERY = 0.1
@@ -1386,8 +1395,7 @@ class ClaudeReviewAgent:
             max_budget_usd=self._max_budget_usd,
             resume=session_id if resume else None,
             session_id=None if resume else session_id,
-            # When the session's done for now ("idle"), and when it takes up work again.
-            env={"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"},
+            env=REVIEW_ENV,
         )
 
     def _system_prompt(
