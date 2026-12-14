@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.14.0] - 2026-12-13
+
+### Changed
+
+- In a PR's conversation, the agent's reply shows as it's written, a few words
+  at a
+    time, as in Claude Code, and so does its reasoning's line. Before, nothing
+  showed until
+    the whole reply was written.
+  (PR [#146](https://github.com/pipecat-ai/purr/pull/146))
+
+- When you write instead of approving and the agent still stands by what it
+  proposed,
+    it puts it back in one step, rather than writing the whole review out
+  again. Replies
+    come sooner and cost less.
+  (PR [#147](https://github.com/pipecat-ai/purr/pull/147))
+
+- Reviews no longer load your claude.ai connectors (mail, calendar, docs and so
+  on).
+    They're no use in a review, and they made every request bigger.
+  (PR [#149](https://github.com/pipecat-ai/purr/pull/149))
+
+### Fixed
+
+- What a run in a PR's conversation cost is what that run cost, not what its
+  whole
+    session had cost so far, in the transcript and in `/cost`. Runs from before
+  are fixed
+    too, so `/cost` totals drop.
+  (PR [#145](https://github.com/pipecat-ai/purr/pull/145))
+
 ## [0.13.0] - 2026-12-13
 
 ### Added
