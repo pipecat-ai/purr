@@ -1136,7 +1136,7 @@ class AgentRun:
         self.sending = 0  # your messages on their way into the session
         self.reports = asyncio.Event()  # the CLI reports its state: messages can go in live
         self.writing = ""  # the reply (or its reasoning) it's writing, so far
-        self.shown_at = 0.0  # when that was last passed on (monotonic)
+        self.shown_at = float("-inf")  # when that was last passed on (monotonic): never
         self.done: dict | None = None  # the last turn's result: "done", once, at the end
 
     async def follow(self, client: ClaudeSDKClient) -> None:
