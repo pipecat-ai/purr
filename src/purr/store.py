@@ -409,6 +409,34 @@ MIGRATIONS: list[str] = [
         started_at TEXT NOT NULL
     );
     """,
+    # A resumed session's runs kept the session's cost and API time so far (Claude Code
+    # picks them up again when it resumes), not their own: each run's, less the run's
+    # before it in its session, and the same in the result each run ended with.
+    """
+    CREATE TEMP TABLE run_shares AS
+        SELECT id,
+               cost_usd - LAG(cost_usd) OVER session AS cost_usd,
+               api_duration_ms - LAG(api_duration_ms) OVER session AS api_duration_ms
+        FROM runs
+        WHERE session_id IS NOT NULL AND cost_usd IS NOT NULL
+        WINDOW session AS (PARTITION BY session_id ORDER BY id);
+    DELETE FROM run_shares WHERE cost_usd IS NULL OR cost_usd < 0;
+    UPDATE run_shares SET api_duration_ms = NULL WHERE api_duration_ms < 0;
+    UPDATE runs SET
+        cost_usd = (SELECT cost_usd FROM run_shares WHERE run_shares.id = runs.id),
+        api_duration_ms = COALESCE(
+            (SELECT api_duration_ms FROM run_shares WHERE run_shares.id = runs.id),
+            api_duration_ms
+        )
+    WHERE id IN (SELECT id FROM run_shares);
+    UPDATE messages SET data = json_set(
+        data,
+        '$.cost_usd', (SELECT cost_usd FROM runs WHERE runs.id = messages.run_id),
+        '$.api_duration_ms', (SELECT api_duration_ms FROM runs WHERE runs.id = messages.run_id)
+    )
+    WHERE kind = 'result' AND run_id IN (SELECT id FROM run_shares);
+    DROP TABLE run_shares;
+    """,
 ]
 
 # "Needs you" first, then in-flight reviews, then the pool, then done.

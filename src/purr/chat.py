@@ -30,7 +30,13 @@ from claude_agent_sdk import (
 from purr.claude import log_stderr
 from purr.groups import GROUPS, label, listed_group
 from purr.models import PR, GHState, PRDetails, PRRef
-from purr.review.agent import AgentResult, AgentRun, history_entries, session_extras
+from purr.review.agent import (
+    AgentResult,
+    AgentRun,
+    history_entries,
+    session_extras,
+    totals_before,
+)
 from purr.review.tools import PURR_SERVER, PURR_TOOL_PREFIX
 
 # The chat's runs, messages and prompts are kept as a PR's are (see Store.start_run),
@@ -411,8 +417,9 @@ class ClaudeChatAgent:
         inbox: "asyncio.Queue[str]",
     ) -> AgentResult:
         options = self._options(repo, cwd, session_id, resume, callbacks)
+        before = await totals_before(session_id, cwd, resume)
         async with ClaudeSDKClient(options) as client:
-            run = AgentRun(callbacks.on_message, inbox)
+            run = AgentRun(callbacks.on_message, inbox, before)
             await client.query(prompt)
             await run.follow(client)
         return await run.finish()
