@@ -257,6 +257,8 @@ class ReviewWorker(BaseWorker):
         self._permission_wait = permission_wait
         self._quick_model = quick_model
         self._runs: dict[PRRef, _Run] = {}  # what's running, by PR
+        # What your last message set aside, by PR, for the agent to propose again as it was.
+        self._set_aside: dict[PRRef, list[PendingAction]] = {}
         self._start_lock = asyncio.Lock()
         self._startup_task: asyncio.Task | None = None
         self._asks: dict[str, _Ask] = {}  # by request id
@@ -530,7 +532,8 @@ class ReviewWorker(BaseWorker):
         sent = MessageSent()
         if not command:
             # You wrote instead of deciding what the agent proposed.
-            sent.set_aside = [action.description for action in await self._dismiss_pending(ref)]
+            self._set_aside[ref] = await self._dismiss_pending(ref)
+            sent.set_aside = [action.description for action in self._set_aside[ref]]
             if sent.set_aside:
                 text = set_aside_note(sent.set_aside) + text
             if dropped := await self._repos.take_dropped(ref):  # x on its push
@@ -940,6 +943,7 @@ class ReviewWorker(BaseWorker):
             on_propose=partial(self._on_propose, run.ref),
             on_ask=partial(self._on_ask, run),
             on_threads=partial(self._on_threads, run.ref),
+            on_propose_again=partial(self._on_propose_again, run.ref),
         )
 
     async def _on_message(self, run: _Run, entry: dict) -> None:
@@ -990,6 +994,20 @@ class ReviewWorker(BaseWorker):
             )
         )
         return action.id
+
+    async def _on_propose_again(self, ref: PRRef) -> str:
+        """Propose again what your last message set aside, as it was: the agent stands by
+        it, and needn't write it all out again. Returns what it is; raises Refused if
+        nothing was set aside."""
+        if not (actions := self._set_aside.pop(ref, [])):
+            raise Refused("Nothing was set aside: propose it with propose_action.")
+        action = actions[-1]  # one waits at a time: each proposal replaces the one before
+        if action.kind in (ActionKind.PUSH, ActionKind.NEW_PR):
+            raise Refused(
+                "Purr checks a push or a new PR again each time: propose it with propose_action."
+            )
+        await self._on_propose(ref, action.kind, action.description, action.payload)
+        return action.description
 
     async def _push_proposal(self, ref: PRRef, pr: PR | None) -> tuple[str, dict]:
         """What pushing the commits made in the PR's worktree would do: which, to which

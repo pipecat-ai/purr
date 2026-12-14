@@ -8,12 +8,14 @@ PURR_TOOL_PREFIX = f"mcp__{PURR_SERVER}__"
 
 SUBMIT_REVIEW = "submit_review"
 PROPOSE_ACTION = "propose_action"
+PROPOSE_AGAIN = "propose_again"
 GET_REVIEW_THREADS = "get_review_threads"
 # All of them, as Claude Code names them. They only tell Purr things (nothing reaches
 # GitHub until you approve it), so they're allowed outright: in auto mode, Claude Code's
 # classifier took a proposal to post a review for posting it, and denied it.
 PURR_TOOLS = [
-    PURR_TOOL_PREFIX + name for name in (SUBMIT_REVIEW, PROPOSE_ACTION, GET_REVIEW_THREADS)
+    PURR_TOOL_PREFIX + name
+    for name in (SUBMIT_REVIEW, PROPOSE_ACTION, PROPOSE_AGAIN, GET_REVIEW_THREADS)
 ]
 
 SUBMIT_REVIEW_SCHEMA = {
@@ -119,6 +121,12 @@ TOOL_DEFINITIONS: dict[str, tuple[str, dict]] = {
         "Propose a GitHub review, closing the PR, pushing your commits, or opening a new PR "
         "with them, for the user to approve; Purr does it if they do.",
         PROPOSE_ACTION_SCHEMA,
+    ),
+    PROPOSE_AGAIN: (
+        "Propose again, as it was, what the user set aside by writing instead of approving "
+        "it (a <purr-note> says when): Purr has it, so it takes nothing. If anything in it "
+        "should change, call propose_action with the new one instead.",
+        {"type": "object", "properties": {}},
     ),
     GET_REVIEW_THREADS: (
         "What's been said on the PR: `comments` on it and reviews' text (with their "

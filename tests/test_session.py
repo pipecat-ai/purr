@@ -66,6 +66,10 @@ def test_a_proposal_made_again_unchanged_is_a_line():
     assert "bus.py:43  Race here" in shown(changed)
     push = {"kind": "push", "description": "Push 1 commit"}
     assert shown(push, before=push).startswith("● Proposed: Push 1 commit")
+    # What you set aside, proposed again with propose_again: the agent didn't write it out.
+    console = Console(width=100, record=True)
+    console.print(render_entry({"kind": "tool_use", "name": "mcp__purr__propose_again"}))
+    assert console.export_text().strip() == "● Proposed again, unchanged"
 
 
 def test_paths_in_tool_calls_are_relative_to_the_worktree():
