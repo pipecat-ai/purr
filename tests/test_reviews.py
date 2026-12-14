@@ -1019,9 +1019,10 @@ async def test_a_clear_review_skill_is_used_without_asking(make, tmp_path):
     await eventually(lambda: len(s.agent.runs) == 2)
     assert s.agent.runs[1]["skill"] == "pipecat:code-review"
     assert "pipecat:code-review" not in s.agent.runs[1]["prompt"]
-    # ...and a deep one runs it again.
+    # ...and a deep one runs it again, once that one's done (one runs on a PR at a time).
+    await eventually(lambda: REF not in worker.running)
     await s.store.upsert_pr(make_pr(assigned_to_me=True, head_sha="0a1b2c"))
-    await worker.rereview(REF, plan=ReviewPlan(Depth.DEEP))
+    assert await worker.rereview(REF, plan=ReviewPlan(Depth.DEEP))
     await eventually(lambda: len(s.agent.runs) == 3)
     assert s.agent.runs[2]["skill"] == "pipecat:code-review"
     assert "following the pipecat:code-review skill's process" in s.agent.runs[2]["prompt"]
