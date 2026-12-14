@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.13.0] - 2026-12-13
+
+### Added
+
+- Emacs's killing and yanking in the one-line boxes (the searches, the repo to
+    watch): `alt+d` deletes the next word, and `ctrl+y` puts back what
+  `ctrl+k`,
+    `ctrl+u`, `ctrl+w`, `alt+backspace` or `alt+d` took.
+  - What one box kills, another yanks: cut a word in the prompt with `ctrl+w`,
+  and
+    `ctrl+y` puts it in the search, as in Emacs.
+  - `alt+y`, right after `ctrl+y`, swaps what it pasted for what was cut
+  before,
+    and further back each time, as in Emacs. Cuts in a row (`ctrl+k ctrl+k`)
+  paste
+    as one.
+  (PR [#134](https://github.com/pipecat-ai/purr/pull/134))
+
+- The diff reads as GitHub's: its files are in a tree on the left, by folder
+  (click
+    one to go to its start).
+  (PR [#135](https://github.com/pipecat-ai/purr/pull/135))
+
+- Folders in the diff's file tree fold and unfold with a click.
+  (PR [#136](https://github.com/pipecat-ai/purr/pull/136))
+
+### Changed
+
+- The diff opens next to the PR's conversation, so you read the code and talk
+  about
+    it side by side. It takes the width its code needs (at most 120 columns)
+  and its
+    file tree, and the conversation gets the rest. `z` no longer zooms the
+  diff.
+  - In the diff, `tab` goes to the conversation and back, as between the list
+  and the
+    PR's pane. `space` opens and closes files, comments and the lines around a
+  change.
+  (PR [#137](https://github.com/pipecat-ai/purr/pull/137))
+
+- In the diff, the cursor and a selection have a fainter background, so the
+  code
+    stays easy to read, and a bar in the margin marks their rows.
+  (PR [#138](https://github.com/pipecat-ai/purr/pull/138))
+
+- In the diff, the lines left out around a change show 20 at a time, as on
+  GitHub: `▼`
+    shows more down from the hunk above, `▲` more up from the hunk below. `e`
+  still shows
+    the files whole.
+  (PR [#139](https://github.com/pipecat-ai/purr/pull/139))
+
+- In the diff, the arrows that show more lines around a change stand out: bold,
+  over
+    the line numbers on a shade of their own, as on GitHub. `▲▼` shows all of
+  them.
+  (PR [#140](https://github.com/pipecat-ai/purr/pull/140))
+
+### Fixed
+
+- `alt+backspace` in the one-line boxes deletes the word before the cursor, not
+    the one after.
+  (PR [#134](https://github.com/pipecat-ai/purr/pull/134))
+
+- The mouse no longer turns into a spinner over the diff.
+  (PR [#141](https://github.com/pipecat-ai/purr/pull/141))
+
 ## [0.12.0] - 2026-12-07
 
 ### Added
