@@ -7,7 +7,7 @@ with headless Chrome and put together with ImageMagick.
 
     uv run python scripts/record_demo.py [purr.gif] [version]
 
-The version is the one the GIF shows: the release it's for (0.13.0). Without one,
+The version is the one the GIF shows: the release it's for (0.14.0). Without one,
 this build's, without its dev part (0.6.1.dev14: 0.6.1).
 
 Needs ``google-chrome`` (or ``chromium``) and ``magick`` on your PATH.
@@ -49,6 +49,7 @@ from purr.models import FileChange, Finding, PRDetails, PRRef, Severity  # noqa:
 from purr.review.agent import AgentResult  # noqa: E402
 from purr.tui import PurrApp  # noqa: E402
 from purr.tui.diffview import CommentScreen, DiffView  # noqa: E402
+from purr.tui.filelist import FileList  # noqa: E402
 from tests.fakes import (  # noqa: E402
     FakeGitHub,
     FakeLead,
@@ -58,8 +59,10 @@ from tests.fakes import (  # noqa: E402
     remote,
 )
 
-SIZE = (200, 56)  # the terminal: columns (the widest footer's on one line), rows (16:9)
-WIDTH = 2000  # the GIF's, in pixels, at most
+# The terminal: columns (the diff's file tree beside its code and the conversation; 220 at
+# least), rows (16:9).
+SIZE = (224, 63)
+WIDTH = 2240  # the GIF's, in pixels, at most: 10 a column
 REPO = "pipecat-ai/pipecat"
 NOW = datetime.now(UTC)
 
@@ -498,9 +501,10 @@ async def story(app: PurrApp, record: Recorder) -> None:
     await until(pilot, lambda: "Request changes?" in str(decision.render()))
     await record.shot(1.5)
 
-    await pilot.press("d")  # the diff, beside the conversation
+    await pilot.press("d")  # the diff, beside the conversation, its files in a tree
     view = repo.query_one(DiffView)
     await until(pilot, lambda: repo.diff_shown and len(view._rows) > 2)
+    await until(pilot, lambda: repo.query_one(FileList).display)  # SIZE has room for it
     await record.shot(2.0)
     for _ in range(3):  # n: to the next change (the file, its hunks), to the second hunk
         await pilot.press("n")
