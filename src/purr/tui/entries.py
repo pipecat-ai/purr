@@ -11,7 +11,7 @@ from rich.text import Text
 
 from purr.review.agent import INSTEAD, thought_headline
 from purr.review.questions import RESPONDED, SKIPPED, UNANSWERED, questions_in
-from purr.review.tools import PROPOSE_ACTION, PURR_TOOL_PREFIX, SUBMIT_REVIEW
+from purr.review.tools import PROPOSE_ACTION, PROPOSE_AGAIN, PURR_TOOL_PREFIX, SUBMIT_REVIEW
 from purr.tui.theme import palette
 
 _SEVERITY_STYLE = {"issue": "bold red", "suggestion": "yellow", "nit": "dim"}
@@ -184,6 +184,8 @@ def _render_tool_use(entry: dict, options: _RenderOptions) -> RenderableType:
         return _bullet(_render_submitted_review(tool_input), style="bold green")
     if name == PURR_TOOL_PREFIX + PROPOSE_ACTION:
         return _bullet(_render_proposed(tool_input, options.proposed), style="magenta")
+    if name == PURR_TOOL_PREFIX + PROPOSE_AGAIN:  # what you set aside: it's above in full
+        return _bullet(Text("Proposed again, unchanged", style="bold"), style="magenta")
     if questions := questions_in(name, tool_input):
         return _bullet(_render_questions(questions), style="yellow")
     line = Text(name.removeprefix(PURR_TOOL_PREFIX), style="bold")

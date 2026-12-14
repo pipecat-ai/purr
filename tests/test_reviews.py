@@ -428,6 +428,41 @@ async def test_a_review_starts_from_its_base_as_it_is_now(make):
     assert len(s.repos.compared_with) == 2 and s.repos.fetched == [REF, REF]
 
 
+async def test_the_agent_proposes_again_what_you_set_aside_without_writing_it_out(make):
+    """It still stands by what your message set aside: propose_again puts it back as it
+    was, rather than the agent writing it all out again. Once: then nothing's set aside."""
+    s = await make()
+    await s.store.upsert_pr(make_pr())
+    await s.client.request(StartReview(pr=REF))
+    reviews = s.runner.get_worker(REVIEW_WORKER)
+    await eventually(lambda: REF not in reviews.running)
+    [proposal] = await s.store.pending_actions(REF)
+
+    s.agent.again = True
+    await s.client.request(SendMessage(pr=REF, text="Is the race real?"))
+    await eventually(lambda: len(s.agent.runs) == 2 and REF not in reviews.running)
+    assert "call propose_again" in s.agent.runs[1]["prompt"]
+    [again] = await s.store.pending_actions(REF)
+    assert again.id != proposal.id  # a proposal of its own, to approve or dismiss
+    assert (again.kind, again.description, again.payload) == (
+        proposal.kind, proposal.description, proposal.payload,
+    )  # fmt: skip
+    assert s.client.of(ActionPending)[-1].action_id == again.id
+    assert s.agent.refused == []
+
+    await s.client.request(SendMessage(pr=REF, text="/compact"))  # sets nothing aside
+    await eventually(lambda: len(s.agent.runs) == 3 and REF not in reviews.running)
+    assert s.agent.refused == ["Nothing was set aside: propose it with propose_action."]
+    assert [a.id for a in await s.store.pending_actions(REF)] == [again.id]
+
+    # A push is checked again each time (the PR may have moved on): propose_action.
+    push = await s.store.add_pending_action(REF, kind=ActionKind.PUSH, description="Push 1")
+    await s.client.request(SendMessage(pr=REF, text="Push it?"))
+    await eventually(lambda: len(s.agent.runs) == 4 and REF not in reviews.running)
+    assert "propose it with propose_action" in s.agent.refused[-1]
+    assert "push" in s.agent.refused[-1] and push.id not in s.agent.refused[-1]
+
+
 async def test_follow_up_continues_the_session(make):
     s = await make()
     await s.store.upsert_pr(make_pr())

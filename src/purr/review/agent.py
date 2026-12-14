@@ -55,6 +55,7 @@ from purr.review.skills import skill_bar_section, skill_prompt, skill_section, s
 from purr.review.tools import (
     GET_REVIEW_THREADS,
     PROPOSE_ACTION,
+    PROPOSE_AGAIN,
     PURR_SERVER,
     PURR_TOOL_PREFIX,
     PURR_TOOLS,
@@ -124,16 +125,18 @@ they approve, Purr pushes the branch and opens the PR as them. Never run
 
 def set_aside_note(proposals: list[str]) -> str:
     """For the agent, ahead of your message: you wrote instead of approving its proposal.
-    It answers you first; a proposal it still stands by, it proposes again in a line (the
-    transcript shows it as one too, see purr.tui.entries)."""
+    It answers you first; a proposal it still stands by, it proposes again in a line, with
+    propose_again, rather than writing it all out again (the transcript shows it as a line
+    too, see purr.tui.entries)."""
     what = "; ".join(f"“{p}”" for p in proposals)
     return (
         f"<purr-note>The user wrote instead of approving your proposal ({what}), so it was "
         "set aside. First answer what they wrote, in your reply, as if nothing were "
         "proposed: the answer goes in your reply, not only in your thinking. Then, if you "
-        "still recommend posting it as it was, call propose_action again with it unchanged "
-        'and add one line, "I still propose …", rather than the whole proposal again. If '
-        "what you recommend changed, propose the new one and say what changed.</purr-note>\n\n"
+        "still recommend posting it as it was, call propose_again (it takes nothing: Purr "
+        'has it) and add one line, "I still propose …", rather than the whole proposal '
+        "again. If what you recommend changed, propose the new one with propose_action and "
+        "say what changed.</purr-note>\n\n"
     )
 
 
@@ -406,6 +409,8 @@ class ReviewCallbacks:
             returns your answer.
         on_threads: What's said on the PR (comments, reviews' text and review threads),
             for ``get_review_threads``.
+        on_propose_again: What you set aside by writing instead of approving it, proposed
+            again as it was (``propose_again``); returns what it is, or raises Refused.
     """
 
     on_message: Callable[[dict], Awaitable[None]]
@@ -413,6 +418,7 @@ class ReviewCallbacks:
     on_propose: Callable[[ActionKind, str, dict], Awaitable[str]]
     on_ask: Callable[[str, dict, str, list[str]], Awaitable["PermissionAnswer"]]
     on_threads: Callable[[], Awaitable[dict]]
+    on_propose_again: Callable[[], Awaitable[str]] | None = None
 
 
 @dataclass
@@ -905,6 +911,8 @@ def describe_tool_use(name: str, tool_input: dict) -> str:
         return "Writing up the review"
     if name == PURR_TOOL_PREFIX + PROPOSE_ACTION:
         return f"Proposing: {tool_input.get('description', '')}"
+    if name == PURR_TOOL_PREFIX + PROPOSE_AGAIN:
+        return "Proposing again what you set aside"
     if name == "Bash":
         return f"$ {tool_input.get('command', '')}"
     if questions := questions_in(name, tool_input):
@@ -977,11 +985,21 @@ def _purr_server(callbacks: ReviewCallbacks) -> McpSdkServerConfig:
             return {**_ok(f"Not proposed: {e}"), "is_error": True}
         return _ok(f"Proposed (action {action_id}). The user will approve or dismiss it.")
 
+    @tool(PROPOSE_AGAIN, *TOOL_DEFINITIONS[PROPOSE_AGAIN])
+    async def propose_again(args: dict) -> dict:
+        try:
+            if callbacks.on_propose_again is None:
+                raise Refused("Nothing was set aside: propose it with propose_action.")
+            what = await callbacks.on_propose_again()
+        except Refused as e:
+            return {**_ok(f"Not proposed: {e}"), "is_error": True}
+        return _ok(f"Proposed again: {what}. The user will approve or dismiss it.")
+
     @tool(GET_REVIEW_THREADS, *TOOL_DEFINITIONS[GET_REVIEW_THREADS])
     async def get_review_threads(args: dict) -> dict:
         return _ok(json.dumps(await callbacks.on_threads(), indent=1))
 
-    tools = [submit_review, propose_action, get_review_threads]
+    tools = [submit_review, propose_action, propose_again, get_review_threads]
     return create_sdk_mcp_server(PURR_SERVER, tools=tools)
 
 

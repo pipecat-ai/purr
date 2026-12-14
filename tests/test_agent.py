@@ -505,6 +505,7 @@ def test_purrs_own_tools_are_allowed_outright(tmp_path):
     assert options.allowed_tools == [
         "mcp__purr__submit_review",
         "mcp__purr__propose_action",
+        "mcp__purr__propose_again",
         "mcp__purr__get_review_threads",
     ]
 

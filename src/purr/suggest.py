@@ -9,7 +9,7 @@ from typing import Protocol
 
 from purr.claude import structured
 from purr.models import PR, PendingAction
-from purr.review.tools import PROPOSE_ACTION, PURR_TOOL_PREFIX, SUBMIT_REVIEW
+from purr.review.tools import PROPOSE_ACTION, PROPOSE_AGAIN, PURR_TOOL_PREFIX, SUBMIT_REVIEW
 
 INSTRUCTIONS = """\
 You suggest what the user will type next in Purr, an app where they review GitHub
@@ -54,6 +54,7 @@ def _proposed(entry: dict) -> str:
 _TOOLS = {
     PURR_TOOL_PREFIX + SUBMIT_REVIEW: _submitted,
     PURR_TOOL_PREFIX + PROPOSE_ACTION: _proposed,
+    PURR_TOOL_PREFIX + PROPOSE_AGAIN: lambda entry: "Agent proposed again what was set aside",
 }
 _SAID = {
     "user": lambda entry: f"User: {entry.get('text', '')}",

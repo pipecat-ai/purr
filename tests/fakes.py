@@ -275,10 +275,10 @@ class FakeAgent:
     """Stands in for purr.review.agent.ClaudeReviewAgent with a scripted review.
 
     Each run reads the diff, submits one finding and proposes requesting changes
-    (or ``proposes``: ``(kind, description, payload)``; what's refused goes to
-    ``refused``). Set ``gate`` to hold runs until it's set, ``fail_with`` to make
-    them raise, ``ask`` to ask permission for something first (answers go to
-    ``answers``).
+    (or ``proposes``: ``(kind, description, payload)``, or with ``again`` what you set
+    aside; what's refused goes to ``refused``). Set ``gate`` to hold runs until it's set,
+    ``fail_with`` to make them raise, ``ask`` to ask permission for something first
+    (answers go to ``answers``).
     """
 
     def __init__(self):
@@ -297,6 +297,7 @@ class FakeAgent:
         self.entries: dict[str, list[dict]] = {}
         self.findings: dict = {}  # PRRef -> what its review finds (default: one race)
         self.proposes: tuple | None = None  # (kind, description, payload)
+        self.again = False  # propose again what you set aside, rather than proposes
         self.refused: list[str] = []  # why proposals were refused
 
     def session_exists(self, session_id, worktree):
@@ -367,7 +368,10 @@ class FakeAgent:
             {"body": "", "comments": [{"path": "bus.py", "line": 42, "body": "Race here"}]},
         )
         try:
-            await callbacks.on_propose(*proposal)
+            if self.again:
+                await callbacks.on_propose_again()
+            else:
+                await callbacks.on_propose(*proposal)
         except Refused as e:
             self.refused.append(str(e))
         return AgentResult(
