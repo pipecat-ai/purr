@@ -139,6 +139,7 @@ The footer shows the keys for where you are. `?` lists all of them.
 |---|---|
 | `enter` | Ask the agent |
 | `tab` | Switch between the list and the PR. On a group's heading, fold or open it. |
+| `ctrl+x o` | Switch between the list and the PR, as in Emacs |
 | `g` | Ask about the repo's PRs |
 | `n` / `p` | Next / previous PR |
 | `/` | Search |
@@ -214,7 +215,7 @@ In the one-line boxes (the searches, the repo to watch), only some do: `ctrl+a` 
 | `alt+y` | Right after `ctrl+y`: paste what was cut before instead |
 | `ctrl+space` | Start selecting from here |
 | `shift`+arrows | Select |
-| `ctrl+x` / `ctrl+c` / `ctrl+v` | Cut / copy / paste |
+| `ctrl+x` / `ctrl+c` / `ctrl+v` | Cut what's selected / copy / paste |
 | `ctrl+z` | Undo |
 | `esc` / `ctrl+g` | Stop selecting |
 

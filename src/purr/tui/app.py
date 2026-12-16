@@ -74,6 +74,7 @@ from purr.tui.working import Working
 _NOWHERE = object()
 # The app's keys that the screen on top (a dialog, the diff) gets instead.
 _GIVEN_WAY = {"next_alert", "command_palette"}
+OTHER_PANE = "shift+tab"  # what ctrl+x o does
 _PERMISSIONS = "What the agents may do without asking: your Claude Code settings"
 # The settings menu: each entry's letter, name and what it's for (see _settings_menu).
 _MENU = {
@@ -168,6 +169,7 @@ class PurrApp(App):
         self._cwd = cwd
         self.data_version = 0  # bumped whenever the store's data changes
         self.sessions: dict[str, SessionState] = {}  # per PR, see SessionState
+        self._ctrl_x = False  # pressed: the next key goes with it (see _after_ctrl_x)
         self.keys_pressed = 0  # every key so far: a's second press is the very next (PRKeys)
         self.on_key_pressed: Callable[[str], None] | None = None  # told of each key, first
         self.full_thinking = False  # the agents' reasoning in full, or a line per thought (t)
@@ -229,7 +231,21 @@ class PurrApp(App):
             self.keys_pressed += 1
             if self.on_key_pressed:
                 self.on_key_pressed(event.key)
+            event = self._after_ctrl_x(event)
+            if event is None:
+                return
         await super().on_event(event)
+
+    def _after_ctrl_x(self, key: events.Key) -> events.Key | None:
+        """ctrl+x waits for the next key, as in Emacs: ctrl+x o goes to the other pane, as
+        shift+tab does (tab folds a group, on its heading); another key is itself. With
+        text selected in a box, it cuts it, as Emacs's CUA mode does."""
+        if self._ctrl_x:
+            self._ctrl_x = False
+            return events.Key(OTHER_PANE, None) if key.key == "o" else key
+        selected = getattr(self.focused, "selected_text", "")
+        self._ctrl_x = key.key == "ctrl+x" and not selected
+        return None if self._ctrl_x else key
 
     async def on_mount(self) -> None:
         """The splash, at once, and Purr starting behind it, in a worker: Textual draws
