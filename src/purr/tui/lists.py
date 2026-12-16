@@ -279,14 +279,18 @@ def titled_line(title: Text, style: str) -> Line:
     return Line("═", style, title)
 
 
+NEW = "bold yellow"  # a PR with news: its title and ●
+
+
 def pr_row(pr: PR, mark: Text, *, unread: bool, number_width: int, note: str = "") -> Row:
     """A PR in the list: its mark, number, title (and ``note``, dim, after it: why it's up
     next), assignees, author and age."""
-    # Something happened since you last looked: like unread mail, bold, and a ● first (as
-    # on home's repos) so it stands out. First, not after: a long title is cut short.
-    title = Text(pr.title, style=f"bold {palette().name}" if unread else palette().name)
+    # Something happened since you last looked: like unread mail, in bold yellow, and a ●
+    # first (as on home's repos) so it stands out. First, not after: a long title is cut
+    # short.
+    title = Text(pr.title, style=NEW if unread else palette().name)
     if unread:
-        title = Text.assemble(("● ", "bold yellow"), title)
+        title = Text.assemble(("● ", NEW), title)
     if note:
         title.append(f"  {note}", style="dim")
     return _row(
