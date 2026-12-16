@@ -2,10 +2,10 @@
 about and comment on, next to the PR's conversation (see DiffPane.fit);
 ``esc`` or ``d`` closes it.
 
-Files start as a line each (all of them opened if the diff is short; those with
-comments on them, if not): ``space`` opens or closes the one the cursor's in. ``e`` opens
-all of them; again, shows them whole (the lines around the changes too); again, closes
-them. ``n``/``p`` go to the next or previous change (a file, or an opened file's hunk).
+Files start opened: ``space`` opens or closes the one the cursor's in. ``e`` opens all
+of them (the conversation too); again, shows them whole (the lines around the changes
+too); again, closes them. ``n``/``p`` go to the next or previous change (a file, or an
+opened file's hunk).
 ``shift+↑``/``shift+↓`` (or ``ctrl+space`` and moving) select lines;
 ``enter`` asks the agent about them (or the line under the cursor), in the PR's
 conversation. ``c`` writes a comment on them, or rewrites yours under the cursor,
@@ -87,6 +87,7 @@ from purr.tui.diffrows import (
     WHOLE,
     Row,
     Said,
+    color_ahead,
     first_opened,
     moved,
     rows,
@@ -123,11 +124,12 @@ def _files(diff: PRDiff, only: bool = False) -> tuple[File, ...]:
     """The diff's files, the lines the agent changed marked (if it changed any); ``only``
     those, and the hunks they're in."""
     files = parse(diff.diff)
-    if not diff.unpushed:
-        return files
-    agents = diff.moved if diff.agents is None else diff.agents
-    marked = mark_unpushed(files, agents, diff.pr_changes)
-    return only_unpushed(marked) if only else marked
+    if diff.unpushed:
+        agents = diff.moved if diff.agents is None else diff.agents
+        marked = mark_unpushed(files, agents, diff.pr_changes)
+        files = only_unpushed(marked) if only else marked
+    color_ahead(files)  # they all start open (in a thread: see DiffPane.show)
+    return files
 
 
 _SELECT = Binding.Group("Select", compact=True)
@@ -866,7 +868,7 @@ class DiffPane(Vertical):
         self.border_title = _diff_title(pr, diff)
         self.view.load(self._files)
         comments = await self._comments()
-        self.view.show(comments, first_opened(self._files, diff.diff, comments))
+        self.view.show(comments, first_opened(self._files, comments))
         self.refresh_bindings()  # u, with commits not pushed yet
         self._read_threads()
 
@@ -884,7 +886,7 @@ class DiffPane(Vertical):
         files open, and those the agent changed; the cursor on the file it was in."""
         assert self.pr is not None
         diff = self._diff
-        files = (CONVERSATION, *_files(diff, self._only))
+        files = (CONVERSATION, *await asyncio.to_thread(_files, diff, self._only))
         comments = await self._comments(files)  # first: what follows happens at once
         if self._diff is not diff:
             return  # another came meanwhile

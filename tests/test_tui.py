@@ -759,7 +759,7 @@ async def test_the_mouse_scrolls_the_list_and_the_diff(tmp_path):
         assert prs.scroll_offset.y == scrolled
 
         # The diff: the wheel scrolls it, and the cursor comes along.
-        await pilot.press("d", "down", "space")  # (past the conversation, at the top)
+        await pilot.press("d")  # its files open
         view = repo.diff.view
         await until(pilot, lambda: len(view._rows) > 100)
         await wheel(pilot, view, times=10)
@@ -2640,7 +2640,7 @@ async def test_the_diff_takes_what_it_needs_beside_the_prs_pane(tmp_path):
     github.diffs[ref] = "".join(
         f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -0,0 +1,40 @@\n{lines}"
         for p in ("src/a.py", "src/b.py", "tests/c.py")
-    )  # long: its files start shut
+    )
     async with app.run_test(size=(200, 45)) as pilot:
         await app.bus.request(WatchRepo(repo="pipecat-ai/pipecat"))
         await until(pilot, lambda: "pipecat-ai/pipecat" in app.repo_names)
@@ -2682,8 +2682,9 @@ async def test_the_diff_takes_what_it_needs_beside_the_prs_pane(tmp_path):
         # The list follows the cursor, as n and p move it.
         await pilot.press("p")
         await until(pilot, lambda: files.highlighted == 2)
+        b = view.cursor
         await pilot.click("#diff-files", offset=(2, 0))  # in a shut folder: the folder
-        assert files.highlighted == 0 and view.cursor == c - 1
+        assert files.highlighted == 0 and view.cursor == b
         await pilot.click("#diff-files", offset=(2, 0))
         assert files.highlighted == 2
 
@@ -2716,7 +2717,7 @@ async def test_n_and_p_go_from_change_to_change(tmp_path):
         await until(pilot, lambda: pr_ids(app) == [str(ref)])
         await pilot.press("d")
         view = app.main.repo.diff.view
-        await until(pilot, lambda: len(view._rows) > 5)  # a short diff: its files open
+        await until(pilot, lambda: len(view._rows) > 5)  # its files open
         # The mouse stays a pointer over it: Textual makes it a spinner while loading.
         await pilot.hover(view)
         assert not app.main.repo.diff.loading and app.screen._pointer_shape == "default"
@@ -2880,7 +2881,7 @@ async def test_e_opens_every_file_then_shows_them_whole_then_closes_them(tmp_pat
         def shown(text: str) -> bool:
             return any(text in row.text.plain for row in view._rows)
 
-        # A short diff starts with its files open, but the conversation: e opens it too.
+        # The diff starts with its files open, but the conversation: e opens it too.
         assert shown("new_a.py")
         await until(pilot, lambda: "Open all" in footer(app))
         await pilot.press("e")
@@ -2914,7 +2915,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
     github.assigned = list(github.open["pipecat-ai/pipecat"])  # reviewed: you can ask
     ref = PRRef("pipecat-ai/pipecat", 7)
     github.details[ref] = PRDetails(body="Fixes the bus.", additions=2, deletions=2)
-    context = "".join(f" line {i}\n" for i in range(2, 80))  # long enough to start shut
+    context = "".join(f" line {i}\n" for i in range(2, 80))
     github.diffs[ref] = (
         "diff --git a/src/bus.py b/src/bus.py\n--- a/src/bus.py\n+++ b/src/bus.py\n"
         f"@@ -1,79 +1,79 @@\n-    pass\n+    self.lock = asyncio.Lock()\n{context}"
@@ -2933,7 +2934,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         await app.bus.request(DismissAction(action_id=(await pending(app, ref))[0].id))
 
         # d: the diff, in the list's place, to read line by line, the PR's pane beside
-        # it. Its files start shut too.
+        # it. Its files start open.
         github.threads = [
             {"id": "T1", "path": "README.md", "line": 1, "side": "RIGHT", "resolved": False,
              "comments": [{"author": "carol", "body": "Say why"}]},
@@ -2973,7 +2974,7 @@ async def test_the_diff_its_files_and_your_comments_on_lines(tmp_path):
         assert app.purr._writer.edits[0][0] == "C9"
         assert app.purr._writer.edits[0][1].startswith("Gone, right?")
         await pilot.press("end")
-        await pilot.press("home", "n", "n", "space", "home")  # and the README's file shuts
+        await pilot.press("home", "down", "space", "down", "space", "home")  # both files shut
         # (first, what's said on the PR itself: the conversation, nothing yet)
         await until(pilot, lambda: len(view._rows) == 3 and view.cursor == 0)
         assert "Conversation" in view.current().text.plain
