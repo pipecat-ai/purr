@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from textual import events, work
+from textual import actions, events, work
 from textual.app import App
 from textual.binding import Binding
 from textual.screen import ModalScreen
@@ -64,6 +64,7 @@ from purr.tui.dialogs import (
 )
 from purr.tui.editor import EditorScreen, check_json, shown
 from purr.tui.keyhelp import KeysScreen, key_groups
+from purr.tui.keys import REPO_KEYS
 from purr.tui.overview import DetailsCache
 from purr.tui.screens import MainScreen
 from purr.tui.session import SessionState
@@ -75,6 +76,21 @@ _NOWHERE = object()
 # The app's keys that the screen on top (a dialog, the diff) gets instead.
 _GIVEN_WAY = {"next_alert", "command_palette"}
 OTHER_PANE = "shift+tab"  # what ctrl+x o does
+# The repo's keys that aren't about its PR: they leave its news news.
+_NOT_THE_PRS = {"move(1)", "move(-1)", "search", "chat"}
+
+
+def _about_the_pr(action: str, node: object) -> bool:
+    """One of the repo's keys about its PR: the repo view's own, or a pane's
+    ``repo('…')``."""
+    _, name, params = actions.parse(action)
+    if name == "repo" and params:
+        action = str(params[0])
+    elif type(node).__name__ != "RepoView":
+        return False  # a widget's own: the prompt's mark (ctrl+space) isn't the repo's
+    return action in REPO_KEYS and action not in _NOT_THE_PRS
+
+
 _PERMISSIONS = "What the agents may do without asking: your Claude Code settings"
 # The settings menu: each entry's letter, name and what it's for (see _settings_menu).
 _MENU = {
@@ -480,12 +496,21 @@ class PurrApp(App):
         await self.open_repo(ref.repo)
 
     async def action_next_alert(self) -> None:
-        """The newest news, from another repo if there's any."""
+        """The newest news, from another repo if there's any: seen, as you go to it (or
+        the next ctrl+n would come back to it)."""
         if self._modal_open() or not self.alerts:
             return
         elsewhere = self._alerts_elsewhere()
         pr = elsewhere[-1] if elsewhere else next(reversed(self.alerts))
+        self.seen(pr)
         await self.goto_pr(PRRef.parse(pr))
+
+    async def run_action(self, action, default_namespace=None, namespaces=None) -> bool:
+        """Every key's action comes here: one of the PR's (a, x, d, r…) means you did
+        something with it, and its news isn't news (see RepoView.seen_now)."""
+        if self.location and isinstance(action, str) and _about_the_pr(action, default_namespace):
+            self.main.repo.seen_now()
+        return await super().run_action(action, default_namespace, namespaces)
 
     def seen(self, pr: str) -> None:
         """The user is looking at a PR: what happened there isn't news anymore."""
