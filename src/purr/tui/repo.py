@@ -10,6 +10,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import Option
@@ -45,6 +46,8 @@ from purr.tui.theme import palette
 from purr.tui.working import FRAME_SECONDS, FRAMES
 
 NEARBY = 10  # PRs below the cursor whose details are fetched ahead
+# Seconds on a PR before its news isn't news: passing by with the cursor doesn't count.
+SEEN_AFTER = 2.0
 PANE_EVERY = 0.1  # seconds: how often the PR's pane catches up with a cursor moving fast
 
 
@@ -100,6 +103,7 @@ class RepoView(PRKeys):
         self._listed: str | None = None  # the repo whose PRs the list has
         self.looking = False  # its first sync's under way: no PRs yet doesn't mean none
         self._folded: dict[str, set[str]] = {}  # repo -> its groups folded (tab)
+        self._looking_at: Timer | None = None  # the cursor on a PR: seen, unless it moves
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="main"):
@@ -392,7 +396,7 @@ class RepoView(PRKeys):
             self.close_diff()  # another PR (an alert, ctrl+p): the list, to see where
         if pr and self.repo:
             self._selected[self.repo] = str(pr.ref)
-            self.purr_app.seen(str(pr.ref))
+            self._look_at(pr)
             # A callable, not a coroutine: when moving fast, a run cancelled before
             # it starts must not leave a coroutine behind.
             self.run_worker(partial(self._show_in_pane, pr), exclusive=True, group="session")
@@ -522,6 +526,21 @@ class RepoView(PRKeys):
             self.session.focus_prompt()
         elif event.option_list.id == "prs":
             self.action_toggle_group()
+
+    def _look_at(self, pr: PR) -> None:
+        """Its news stays news while the cursor only passes by: seen after SEEN_AFTER on
+        it, or once you do something with it (see seen_now)."""
+        if self._looking_at:
+            self._looking_at.stop()
+        key = str(pr.ref)
+        self._looking_at = self.set_timer(SEEN_AFTER, lambda: self.purr_app.seen(key))
+
+    def seen_now(self) -> None:
+        """You did something with the PR (one of its keys, its pane focused): not news."""
+        if self._looking_at:
+            self._looking_at.stop()
+        if pr := self.selected_pr():
+            self.purr_app.seen(str(pr.ref))
 
     def action_switch_pane(self) -> None:
         """From the list (or its search, the repo chat, or the diff) to the PR's pane, and

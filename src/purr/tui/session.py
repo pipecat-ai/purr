@@ -1002,6 +1002,7 @@ class PRSession(Vertical):
     # -- What you might ask next (see purr.suggest) -------------------------------------
 
     def on_descendant_focus(self) -> None:
+        self.purr_app.main.repo.seen_now()  # tab, enter, a click: you're on it
         self._suggest_next()
         self.show_decision()
 

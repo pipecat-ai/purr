@@ -566,8 +566,11 @@ async def test_alerts_and_the_switcher(tmp_path):
         await until(pilot, lambda: getattr(session.pr, "number", None) == 7)
 
 
-async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
+async def test_news_survives_a_restart_and_shows_in_bold(tmp_path, monkeypatch):
     from purr.models import PRRef
+    from purr.tui import repo as repo_view
+
+    monkeypatch.setattr(repo_view, "SEEN_AFTER", 0.3)
 
     app, github = make_app(tmp_path)
     github.open["pipecat-ai/pipecat"] = [remote(1, title="Message bus"), remote(2, title="Docs")]
@@ -595,9 +598,26 @@ async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
             return title.plain.startswith("● ") and "bold" in str(title.spans[-1].style)
 
         assert bold("Message bus") and not bold("Docs")
+        # Passing by isn't looking: it stays new.
+        await pilot.press("n", "p")
+        await pilot.pause(0.5)
+        assert bold("Message bus")
+        # A moment on it is (SEEN_AFTER).
         await pilot.press("n")
         await until(pilot, lambda: not bold("Message bus"))
         assert "pipecat-ai/pipecat#1" not in app.alerts
+        # So is doing something with it, at once: tab to its pane, one of its keys.
+        monkeypatch.setattr(repo_view, "SEEN_AFTER", 60)
+        for keys in (["tab"], ["t"]):
+            app.alerts["pipecat-ai/pipecat#2"] = "alice replied"
+            app._alerts_changed()
+            await until(pilot, lambda: bold("Docs"))
+            await pilot.press("p")
+            await pilot.pause(0.1)
+            assert bold("Docs")
+            await pilot.press(*keys)
+            await until(pilot, lambda: not bold("Docs"))
+            await pilot.press("shift+tab" if keys == ["tab"] else "t", "n")
 
 
 def option_texts(app: PurrApp) -> list[str]:
