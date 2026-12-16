@@ -2,10 +2,10 @@
 about and comment on, next to the PR's conversation (see DiffPane.fit);
 ``esc`` or ``d`` closes it.
 
-Files start as a line each (all of them opened if the diff is short; those with
-comments on them, if not): ``space`` opens or closes the one the cursor's in. ``e`` opens
-all of them; again, shows them whole (the lines around the changes too); again, closes
-them. ``n``/``p`` go to the next or previous change (a file, or an opened file's hunk).
+Files start opened: ``space`` opens or closes the one the cursor's in. ``e`` opens all
+of them (the conversation too); again, shows them whole (the lines around the changes
+too); again, closes them. ``n``/``p`` go to the next or previous change (a file, or an
+opened file's hunk).
 ``shift+↑``/``shift+↓`` (or ``ctrl+space`` and moving) select lines;
 ``enter`` asks the agent about them (or the line under the cursor), in the PR's
 conversation. ``c`` writes a comment on them, or rewrites yours under the cursor,
@@ -866,7 +866,7 @@ class DiffPane(Vertical):
         self.border_title = _diff_title(pr, diff)
         self.view.load(self._files)
         comments = await self._comments()
-        self.view.show(comments, first_opened(self._files, diff.diff, comments))
+        self.view.show(comments, first_opened(self._files, comments))
         self.refresh_bindings()  # u, with commits not pushed yet
         self._read_threads()
 

@@ -19,8 +19,6 @@ from purr.tui.code import TAB, code, colored_source, highlighted
 from purr.tui.overview import VERDICTS, ago
 from purr.tui.theme import Palette, palette
 
-SHORT_DIFF = 60  # a diff this short starts with its files opened
-
 
 def file_line(file: File, opened: bool) -> Text:
     """``▸ src/bus.py  +22 −4``: a file in the diff, opened or not (and ``▌ 3 lines not
@@ -396,13 +394,7 @@ def _indent(said: Said) -> str:
     return INDENT if said.path else ""
 
 
-def first_opened(files: Sequence[File], diff: str, comments: Sequence[Said]) -> set[int]:
-    """The files opened at first: all of a short diff's (not the conversation), those with
-    comments, and those the agent changed (not pushed yet)."""
-    short = len(diff.splitlines()) <= SHORT_DIFF
+def first_opened(files: Sequence[File], comments: Sequence[Said]) -> set[int]:
+    """The files opened at first: every one, and the conversation if something's in it."""
     commented = {c.path for c in comments}
-    return {
-        i
-        for i, file in enumerate(files)
-        if (short and file.path) or file.path in commented or file.unpushed
-    }
+    return {i for i, file in enumerate(files) if file.path or file.path in commented}

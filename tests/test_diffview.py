@@ -1,7 +1,7 @@
 """The diff view's lines: files, numbered lines, and comments under the lines they're on."""
 
 from purr.diff import parse
-from purr.models import DraftComment
+from purr.models import DraftComment, PRComment
 from purr.tui.diffrows import INDENT, WHOLE, first_opened, moved, rows, said
 from purr.tui.theme import palette
 
@@ -97,7 +97,6 @@ def test_a_box_for_each_comment_under_its_line():
 
 
 def test_the_conversation_comes_first_its_boxes_not_under_code():
-    from purr.models import PRComment
     from purr.tui.diffrows import CONVERSATION
 
     files = (CONVERSATION, *parse(DIFF))
@@ -128,10 +127,10 @@ def test_which_files_start_opened():
     from purr.tui.diffrows import CONVERSATION
 
     files = (CONVERSATION, *parse(DIFF))
-    assert first_opened(files, DIFF, []) == {1, 2, 3}  # short: all its files
-    assert first_opened(files, DIFF * 10, []) == set()
-    commented = said([], [{"path": "docs/new.md", "line": 1, "body": "Hi"}])
-    assert first_opened(files, DIFF * 10, commented) == {3}  # long: those with comments
+    assert first_opened(files, []) == {1, 2, 3}  # every file, not the conversation
+    carol = PRComment("IC1", "comment", "carol", "Hi", "2020-01-01T00:00:00Z")
+    on_the_pr = said([], [], conversation=[carol])
+    assert first_opened(files, on_the_pr) == {0, 1, 2, 3}  # something's said there
 
 
 def styles_at(text, start: str) -> set[str]:
@@ -229,7 +228,6 @@ def test_the_agents_lines_on_blue_with_a_bar_and_their_files_opened():
 
     agents = "diff --git a/docs/new.md b/docs/new.md\n@@ -0,0 +1 @@\n+Hello\n"
     files = mark_unpushed(parse(DIFF), agents, "")
-    assert first_opened(files, DIFF * 10, []) == {2}  # a long diff: only the agent's file
     view = rows(files, {0, 2}, [])
     assert plain(view)[-3:] == [
         "▾ docs/new.md  +1 −0  new file  ▌ 1 line not pushed",
