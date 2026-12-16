@@ -584,14 +584,15 @@ async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
     async with app.run_test(size=(140, 45)) as pilot:
         await until(pilot, lambda: "pipecat-ai/pipecat#1" in app.alerts)
         assert "pipecat#1 review: nothing found" in str(app.main.query_one("#alert").render())
-        # In the repo, #2 (the newest) is selected; #1 is bold until you look at it.
+        # In the repo, #2 (the newest) is selected; #1 is new (bold, a ●) until you look.
         await open_repo(pilot, app)
         await until(pilot, lambda: len(pr_ids(app)) == 2)
 
         def bold(title: str) -> bool:
             repo = app.main.repo
             pr = next(pr for pr in repo._prs.values() if pr.title == title)
-            return "bold" in str(repo._prompt(pr).cells[2].style)  # its title
+            title = repo._prompt(pr).cells[2]
+            return title.plain.startswith("● ") and "bold" in str(title.spans[-1].style)
 
         assert bold("Message bus") and not bold("Docs")
         await pilot.press("n")
@@ -1808,12 +1809,15 @@ async def test_a_poll_that_changes_little_redraws_only_what_changed(tmp_path):
         # Nothing changed: the same rows, the cursor where it was.
         await repo.reload()
         assert all(kept()) and options.highlighted == cursor
-        # Something happened on #2 (bold, like unread mail): only its row is drawn again.
+        # Something happened on #2 (bold, like unread mail, and a ● first): only its row
+        # is drawn again.
         prompt = lambda i: options.get_option(str(PRRef("pipecat-ai/pipecat", i))).prompt  # noqa: E731
         was = prompt(2)
         app.alerts[str(PRRef("pipecat-ai/pipecat", 2))] = "alice replied"
         await repo.reload()
-        assert all(kept()) and prompt(2) is not was and "bold" in str(prompt(2).cells[2].style)
+        assert all(kept()) and prompt(2) is not was
+        title = prompt(2).cells[2]
+        assert title.plain.startswith("● Change 2") and "bold" in str(title.spans[-1].style)
         # A new PR: the list is built again.
         await app.purr.store.upsert_pr(remote(4, title="Change 4").to_pr("me"))
         await repo.reload()
