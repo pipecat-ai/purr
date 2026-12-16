@@ -705,6 +705,7 @@ async def test_every_page_says_its_keys(tmp_path):
         await until(pilot, lambda: len(pr_ids(app)) == 1)
         list_keys = await keys("The PR list", "The repo", "Everywhere")
         assert "Mark" in list_keys and "Thinking" in list_keys  # hidden from its footer
+        assert "^x o" in list_keys  # as in Emacs, with tab
 
         await pilot.press("shift+tab")
         pane_keys = await keys("The PR", "The repo", "Everywhere")
@@ -844,10 +845,15 @@ async def test_folding_a_group(tmp_path):
         assert pr_ids(app) == ["pipecat-ai/pipecat#3"] and on(heading)
         await pilot.press("tab")
         assert len(pr_ids(app)) == 3 and on(heading)
-        # shift+tab still switches to the PR's pane, and tab back.
+        # shift+tab still switches to the PR's pane, and tab back; ctrl+x o, as in Emacs,
+        # does as shift+tab.
         await pilot.press("shift+tab")
         assert repo.session.has_focus_within
         await pilot.press("tab")
+        assert on(heading)
+        await pilot.press("ctrl+x", "o")
+        assert repo.session.has_focus_within and len(pr_ids(app)) == 3
+        await pilot.press("ctrl+x", "o")
         assert on(heading)
         # enter folds or opens it too.
         await pilot.press("enter")
@@ -857,6 +863,17 @@ async def test_folding_a_group(tmp_path):
         assert on("pipecat-ai/pipecat#3")
         await until(pilot, lambda: "Fold/open" not in footer(app) and "PR" in footer(app))
         await pilot.press("tab")
+        assert repo.session.has_focus_within
+        # From the PR's pane's prompt too: o isn't typed, and ctrl+x doesn't cut.
+        repo.session.query_one("#prompt").focus()
+        await pilot.press(*"hi", "ctrl+x", "o")
+        assert on("pipecat-ai/pipecat#3") and repo.session.query_one("#prompt").text == "hi"
+        # With text selected, ctrl+x cuts it.
+        repo.session.query_one("#prompt").focus()
+        await pilot.press("shift+left", "ctrl+x")
+        assert repo.session.query_one("#prompt").text == "h"
+        await pilot.press("o")
+        assert repo.session.query_one("#prompt").text == "ho"
         assert repo.session.has_focus_within
         await pilot.press("tab", "n")
         assert on("pipecat-ai/pipecat#3")  # nothing after it: #1 and #2 are folded
