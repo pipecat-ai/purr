@@ -149,8 +149,15 @@ class EmacsArea(Killing, TextArea):
         self._marking = False  # typing (or killing) ends it, as in Emacs
         return super().edit(edit)
 
-    def move_cursor(self, location: Location, select: bool = False, **kwargs) -> None:
-        super().move_cursor(location, select=select or self._marking, **kwargs)
+    # Textual's own signature: some of its actions (cut) pass every argument by position.
+    def move_cursor(
+        self,
+        location: Location,
+        select: bool = False,
+        center: bool = False,
+        record_width: bool = True,
+    ) -> None:
+        super().move_cursor(location, select or self._marking, center, record_width)
 
     # Textual's left and right, which go to the selection's edge rather than past it
     # unless they select: with the mark set, they do. (Its other moves go through

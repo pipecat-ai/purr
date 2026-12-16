@@ -202,3 +202,17 @@ async def test_the_mark_selects_and_esc_or_ctrl_g_let_go_first():
         assert box.text == "one two three"
         await pilot.press("ctrl+space", "x", "left")
         assert box.selection.is_empty
+
+
+async def test_ctrl_x_cuts_without_crashing():
+    # Textual's cut calls move_cursor with every argument by position.
+    app = OneBox()
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptArea)
+        box.focus()
+        await pilot.press("ctrl+x", "o")  # an empty box: nothing to cut
+        assert box.text == "o"
+        box.set_text("first\nsecond")
+        box.move_cursor((0, 2))
+        await pilot.press("ctrl+x")  # nothing selected: the whole line
+        assert box.text == "second"
