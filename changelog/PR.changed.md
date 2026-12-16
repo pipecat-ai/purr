@@ -1,0 +1,1 @@
+- A PR with news has its title in bold yellow too, not only bold with a ●.

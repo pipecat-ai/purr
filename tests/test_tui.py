@@ -592,7 +592,7 @@ async def test_news_survives_a_restart_and_shows_in_bold(tmp_path):
             repo = app.main.repo
             pr = next(pr for pr in repo._prs.values() if pr.title == title)
             title = repo._prompt(pr).cells[2]
-            return title.plain.startswith("● ") and "bold" in str(title.spans[-1].style)
+            return title.plain.startswith("● ") and str(title.spans[-1].style) == "bold yellow"
 
         assert bold("Message bus") and not bold("Docs")
         await pilot.press("n")
@@ -1834,7 +1834,7 @@ async def test_a_poll_that_changes_little_redraws_only_what_changed(tmp_path):
         await repo.reload()
         assert all(kept()) and prompt(2) is not was
         title = prompt(2).cells[2]
-        assert title.plain.startswith("● Change 2") and "bold" in str(title.spans[-1].style)
+        assert title.plain.startswith("● Change 2") and str(title.spans[-1].style) == "bold yellow"
         # A new PR: the list is built again.
         await app.purr.store.upsert_pr(remote(4, title="Change 4").to_pr("me"))
         await repo.reload()
