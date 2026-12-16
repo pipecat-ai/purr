@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.15.0] - 2026-12-16
+
+### Added
+
+- `ctrl+x o` switches between the list and the PR, as in Emacs, from a prompt
+  too. With
+    text selected in a box, `ctrl+x` still cuts it. Before, `ctrl+x` with
+  nothing selected
+    crashed Purr.
+  (PR [#153](https://github.com/pipecat-ai/purr/pull/153))
+
+### Changed
+
+- A PR with news has a yellow ● before its title, besides the bold, so it
+  stands out in
+    the list.
+  (PR [#154](https://github.com/pipecat-ai/purr/pull/154))
+
+- The diff (`d`) opens with every file open, whatever its size. `space` still
+  shuts one,
+    `e` all of them.
+  (PR [#155](https://github.com/pipecat-ai/purr/pull/155))
+
+- A PR with news has its title in bold yellow too, not only bold with a ●.
+  (PR [#156](https://github.com/pipecat-ai/purr/pull/156))
+
+- A PR with news stays new while the cursor only passes by it. It stops being
+  new after 2
+    seconds on it, or once you do anything with it.
+  (PR [#157](https://github.com/pipecat-ai/purr/pull/157))
+
 ## [0.14.0] - 2026-12-13
 
 ### Changed
