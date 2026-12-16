@@ -38,10 +38,10 @@ def code(line: Line) -> str:
 
 # Enough for a big PR's files, each of them: fewer, and laying the diff out again (a
 # comment opened, say) would color them all again, seconds for a hundred files.
-_FILES = 128
+CACHED_FILES = 128
 
 
-@lru_cache(maxsize=_FILES)
+@lru_cache(maxsize=CACHED_FILES)
 def highlighted(file: File, style: str) -> tuple[RichText | None, ...]:
     """Each of the file's lines' code, colored in Pygments' ``style`` (None for what isn't
     code: hunk headers, git's notes, and every line of a file in no language it knows)."""
@@ -60,7 +60,7 @@ def highlighted(file: File, style: str) -> tuple[RichText | None, ...]:
     return (*out, *_hunk(hunk, lexer, style))
 
 
-@lru_cache(maxsize=_FILES)
+@lru_cache(maxsize=CACHED_FILES)
 def colored_source(path: str, source: str, style: str) -> tuple[RichText, ...]:
     """A whole file, a line each, colored as its language (plain if it has none): the
     lines a diff leaves out, when they're shown. Slow (Pygments: half a second for a

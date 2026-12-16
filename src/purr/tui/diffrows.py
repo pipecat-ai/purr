@@ -15,7 +15,7 @@ from rich.text import Text
 from purr.diff import File, Gap, Line, gaps, mover
 from purr.models import DraftComment, PRComment
 from purr.tui.boxes import BOX_WIDTH, comment_box
-from purr.tui.code import TAB, code, colored_source, highlighted
+from purr.tui.code import CACHED_FILES, TAB, code, colored_source, highlighted
 from purr.tui.overview import VERDICTS, ago
 from purr.tui.theme import Palette, palette
 
@@ -300,7 +300,20 @@ def _gap_text(header: Line | None, step: int, left: int | None) -> Text:
     return text
 
 
-@lru_cache(maxsize=64)
+def color_ahead(files: Sequence[File]) -> None:
+    """Color the files' lines before they're laid out, as many as the caches keep. In a
+    thread: Pygments takes about a second for a 50-file diff, and every file starts open."""
+    colors = palette()
+    for file in files[:_NUMBERED]:
+        _numbered_lines(file, colors)
+    for file in files[_NUMBERED:CACHED_FILES]:
+        highlighted(file, colors.code)
+
+
+_NUMBERED = 64
+
+
+@lru_cache(maxsize=_NUMBERED)
 def _numbered_lines(file: File, colors: Palette) -> tuple[Text, ...]:
     """Each of the file's lines numbered and colored: made once for each file and theme,
     not each time the rows are laid out again (a comment, a file or a gap opened)."""

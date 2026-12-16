@@ -87,6 +87,7 @@ from purr.tui.diffrows import (
     WHOLE,
     Row,
     Said,
+    color_ahead,
     first_opened,
     moved,
     rows,
@@ -123,11 +124,12 @@ def _files(diff: PRDiff, only: bool = False) -> tuple[File, ...]:
     """The diff's files, the lines the agent changed marked (if it changed any); ``only``
     those, and the hunks they're in."""
     files = parse(diff.diff)
-    if not diff.unpushed:
-        return files
-    agents = diff.moved if diff.agents is None else diff.agents
-    marked = mark_unpushed(files, agents, diff.pr_changes)
-    return only_unpushed(marked) if only else marked
+    if diff.unpushed:
+        agents = diff.moved if diff.agents is None else diff.agents
+        marked = mark_unpushed(files, agents, diff.pr_changes)
+        files = only_unpushed(marked) if only else marked
+    color_ahead(files)  # they all start open (in a thread: see DiffPane.show)
+    return files
 
 
 _SELECT = Binding.Group("Select", compact=True)
@@ -884,7 +886,7 @@ class DiffPane(Vertical):
         files open, and those the agent changed; the cursor on the file it was in."""
         assert self.pr is not None
         diff = self._diff
-        files = (CONVERSATION, *_files(diff, self._only))
+        files = (CONVERSATION, *await asyncio.to_thread(_files, diff, self._only))
         comments = await self._comments(files)  # first: what follows happens at once
         if self._diff is not diff:
             return  # another came meanwhile
